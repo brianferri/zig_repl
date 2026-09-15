@@ -198,3 +198,37 @@ test "compliance: member access on an error set type yields the error value" {
         .{ .src = &.{"blk: { const E = error{A}; break :blk E.C; }"}, .reject = true },
     });
 }
+
+test "compliance: catch with an error switch yields the payload on success" {
+    try compliance.check(a, &.{
+        .{ .src = &.{"blk: { const x: anyerror!u8 = 5; const n = x catch |err| switch (err) { else => @as(u8, 0) }; break :blk n + 1; }"}, .want = compliance.want(blk: {
+            const x: anyerror!u8 = 5;
+            const n = x catch |err| switch (err) {
+                else => @as(u8, 0),
+            };
+            break :blk n + 1;
+        }) },
+        .{ .src = &.{"blk: { const S = struct { fn f(v: anyerror!u32) u32 { const m = v catch |e| switch (e) { else => return 99 }; return m + 1; } }; break :blk S.f(41); }"}, .want = compliance.want(blk: {
+            const S = struct {
+                fn f(v: anyerror!u32) u32 {
+                    const m = v catch |e| switch (e) {
+                        else => return 99,
+                    };
+                    return m + 1;
+                }
+            };
+            break :blk S.f(41);
+        }) },
+        .{ .src = &.{"blk: { const E = struct { fn f(v: anyerror!u8) u8 { return v catch |e| switch (e) { error.Boom => 7, else => 0 }; } }; break :blk E.f(error.Boom); }"}, .want = compliance.want(blk: {
+            const E = struct {
+                fn f(v: anyerror!u8) u8 {
+                    return v catch |e| switch (e) {
+                        error.Boom => 7,
+                        else => 0,
+                    };
+                }
+            };
+            break :blk E.f(error.Boom);
+        }) },
+    });
+}

@@ -11548,7 +11548,15 @@ fn evalSwitchBlock(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
         }
         switch (eu_key.error_union.val) {
             .payload => |payload_idx| {
-                if (non_err.capture != .none) try sema.bindSwitchCapture(inst, sw, non_err.capture, .{ .index = payload_idx });
+                // The non-error body reads the payload as the switch instruction (compiler: `inst_map.putAssumeCapacity(inst, eu_payload)`).
+                if (non_err.capture != .none) {
+                    const eu_payload: Value = switch (non_err.capture) {
+                        .by_val => .{ .index = payload_idx },
+                        .by_ref => try sema.materializeConstPtr(.{ .index = payload_idx }),
+                        .none => unreachable,
+                    };
+                    try sema.inst_map.put(sema.gpa, inst, eu_payload);
+                }
                 return try sema.resolveInlineBody(non_err.body, inst);
             },
             .err_name => {},
