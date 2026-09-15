@@ -6,6 +6,11 @@ pub fn generate(gpa: Allocator) Allocator.Error![:0]u8 {
     const target = native.target;
     const arch_family_name = @tagName(target.cpu.arch.family());
 
+    // On the freestanding wasm build, presenting a libc-backed target routes `std.posix.system` to
+    // `std.c`, whose `STDOUT_FILENO` fallback lets an evaluated `File.stdout()` lower; the interpreter
+    // still performs the write.
+    const link_libc = native.link_libc or native.os.tag == .freestanding;
+
     var buffer: std.array_list.Managed(u8) = .init(gpa);
     defer buffer.deinit();
 
@@ -137,7 +142,7 @@ pub fn generate(gpa: Allocator) Allocator.Error![:0]u8 {
     , .{
         std.zig.fmtIdPU(@tagName(target.ofmt)),
         std.zig.fmtIdPU(@tagName(native.mode)),
-        native.link_libc,
+        link_libc,
         native.link_libcpp,
         native.have_error_return_tracing,
         native.valgrind_support,

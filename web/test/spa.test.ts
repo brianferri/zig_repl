@@ -257,6 +257,26 @@ await describe("wasm repl", async () => {
         assert.match(output, /sq 49/);
     });
 
+    await test("runs a juicy main that writes to stdout through init.io", async () => {
+        const output = await page.evaluate(() => {
+            const R = window.repl;
+            const src = [
+                'const std = @import("std");',
+                "pub fn main(init: std.process.Init) !void {",
+                "    var buf: [256]u8 = undefined;",
+                "    var fw = std.Io.File.stdout().writer(init.io, &buf);",
+                '    try fw.interface.print("belong to us ({d})", .{42});',
+                "    try fw.interface.flush();",
+                "}",
+            ].join("\n");
+            R.fs.write("juicy.zig", src);
+            const out = R.run("juicy.zig");
+            R.fs.remove("juicy.zig");
+            return out;
+        });
+        assert.match(output, /belong to us \(42\)/);
+    });
+
     await test("resolves relative @import against the importing file's directory", async () => {
         const output = await page.evaluate(() => {
             const R = window.repl;
