@@ -3896,17 +3896,23 @@ fn checkPtrOperand(sema: *Sema, ty: Type) Error!void {
 fn evalPtrCast(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
     const pl_node = sema.zir.instructions.items(.data)[@backingInt(inst)].pl_node;
     const extra = sema.zir.extraData(Zir.Inst.Bin, pl_node.payload_index).data;
-    const dest_ty = try sema.resolveDestType(extra.lhs);
+    const dest_ty = try sema.resolvePtrCastDestType(extra.lhs);
     const operand = try sema.resolveInst(extra.rhs);
-    return try sema.ptrCastFull(.{ .ptr_cast = true }, operand, Type.fromIndex(dest_ty), "@ptrCast");
+    return try sema.ptrCastFull(.{ .ptr_cast = true }, operand, dest_ty, "@ptrCast");
+}
+
+/// Peels a wrapping error union from a pointer-cast's result type, matching the compiler's `.remove_eu`.
+fn resolvePtrCastDestType(sema: *Sema, ref: Zir.Inst.Ref) Error!Type {
+    const raw: Type = .fromIndex(try sema.resolveDestType(ref));
+    return if (raw.zigTypeTag(sema.intern_pool) == .error_union) raw.errorUnionPayload(sema.intern_pool) else raw;
 }
 
 fn evalPtrCastFull(sema: *Sema, extended: Zir.Inst.Extended.InstData) Error!?Value {
     const flags: std.zig.Zir.Inst.FullPtrCastFlags = @bitCast(@as(u5, @truncate(extended.small)));
     const extra = sema.zir.extraData(Zir.Inst.BinNode, extended.operand).data;
     const operand = try sema.resolveInst(extra.rhs);
-    const dest_ty = try sema.resolveDestType(extra.lhs);
-    return try sema.ptrCastFull(flags, operand, Type.fromIndex(dest_ty), flags.needResultTypeBuiltinName());
+    const dest_ty = try sema.resolvePtrCastDestType(extra.lhs);
+    return try sema.ptrCastFull(flags, operand, dest_ty, flags.needResultTypeBuiltinName());
 }
 
 fn evalPtrCastNoDest(sema: *Sema, extended: Zir.Inst.Extended.InstData) Error!?Value {

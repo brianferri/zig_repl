@@ -140,3 +140,33 @@ test "compliance: bit_not and negate" {
         .{ .src = &.{"-@as(i32, 100)"}, .want = compliance.want(-@as(i32, 100)) },
     });
 }
+
+test "compliance: @ptrCast and @alignCast peel a wrapping error-union result type" {
+    try compliance.check(a, &.{
+        .{ .src = &.{"blk: { var x: u8 = 5; const S = struct { fn f(p: *u8) error{X}!*u8 { return @ptrCast(p); } }; break :blk (try S.f(&x)).*; }"}, .want = compliance.want(blk: {
+            var x: u8 = 5;
+            const S = struct {
+                fn f(p: *u8) error{X}!*u8 {
+                    return @ptrCast(p);
+                }
+            };
+            break :blk (try S.f(&x)).*;
+        }) },
+        .{ .src = &.{"blk: { var buf = [_]u8{ 1, 2, 3, 4 }; const S = struct { fn f(p: *[4]u8) error{X}![*]align(1) u8 { return @ptrCast(p); } }; const q = try S.f(&buf); break :blk q[2]; }"}, .want = compliance.want(blk: {
+            var buf = [_]u8{ 1, 2, 3, 4 };
+            const S = struct {
+                fn f(p: *[4]u8) error{X}![*]align(1) u8 {
+                    return @ptrCast(p);
+                }
+            };
+            const q = try S.f(&buf);
+            break :blk q[2];
+        }) },
+        .{ .src = &.{"blk: { var y: u8 = 5; const p: *u8 = &y; const q: error{X}!?*u8 = @ptrCast(p); break :blk (try q).?.*; }"}, .want = compliance.want(blk: {
+            var y: u8 = 5;
+            const p: *u8 = &y;
+            const q: error{X}!?*u8 = @ptrCast(p);
+            break :blk (try q).?.*;
+        }) },
+    });
+}
