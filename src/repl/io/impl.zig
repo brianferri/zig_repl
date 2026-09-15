@@ -41,24 +41,34 @@ fn emit(fd: i64, bytes: []const u8) void {
     if (bytes.len != 0) __repl_write(fd, bytes.ptr, bytes.len);
 }
 
+/// The vectored write shared by streaming and positional writes; the final data slice repeats `splat` times.
+fn writeVec(fd: i64, header: []const u8, data: []const []const u8, splat: usize) usize {
+    var written: usize = 0;
+    emit(fd, header);
+    written += header.len;
+    if (data.len > 0) {
+        for (data[0 .. data.len - 1]) |bytes| {
+            emit(fd, bytes);
+            written += bytes.len;
+        }
+        const last = data[data.len - 1];
+        var i: usize = 0;
+        while (i < splat) : (i += 1) emit(fd, last);
+        written += last.len * splat;
+    }
+    return written;
+}
+
+// A stdio stream appends in order, so the positional offset is ignored.
+fn fileWritePositional(_: ?*anyopaque, file: Io.File, header: []const u8, data: []const []const u8, splat: usize, offset: u64) Io.File.WritePositionalError!usize {
+    _ = offset;
+    return writeVec(handleInt(file.handle), header, data, splat);
+}
+
 fn operate(_: ?*anyopaque, op: Io.Operation) Io.Cancelable!Io.Operation.Result {
     switch (op) {
         .file_write_streaming => |o| {
-            const fd = handleInt(o.file.handle);
-            var written: usize = 0;
-            emit(fd, o.header);
-            written += o.header.len;
-            if (o.data.len > 0) {
-                for (o.data[0 .. o.data.len - 1]) |bytes| {
-                    emit(fd, bytes);
-                    written += bytes.len;
-                }
-                const last = o.data[o.data.len - 1];
-                var i: usize = 0;
-                while (i < o.splat) : (i += 1) emit(fd, last);
-                written += last.len * o.splat;
-            }
-            return .{ .file_write_streaming = written };
+            return .{ .file_write_streaming = writeVec(handleInt(o.file.handle), o.header, o.data, o.splat) };
         },
         .file_read_streaming => |o| {
             const fd = handleInt(o.file.handle);
@@ -110,6 +120,7 @@ const vtable: Io.VTable = blk: {
     v.lockStderr = lockStderr;
     v.unlockStderr = unlockStderr;
     v.operate = operate;
+    v.fileWritePositional = fileWritePositional;
     v.dirOpenFile = dirOpenFile;
     v.fileClose = fileClose;
     v.now = clockNow;
