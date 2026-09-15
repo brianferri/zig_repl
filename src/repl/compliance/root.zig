@@ -9,6 +9,7 @@ const InternPool = @import("../sema/InternPool.zig");
 const Value = @import("../sema/Value.zig");
 const render = @import("../render/Value.zig");
 const NativeModuleSource = @import("../module/Native.zig");
+const LayeredModuleSource = @import("../module/Layered.zig");
 const WriterIo = @import("../io/writer_io.zig");
 const corpus = @import("corpus.zig");
 const build_options = @import("build_options");
@@ -607,6 +608,78 @@ test "runtime allocator: alloc, free, and typed by-ref iteration round-trip thro
     _ = try eval.run(&session, "const std = @import(\"std\"); const gpa = @import(\"root\").std_options_allocator;", &diag.writer);
     try expectRendersTrue(gpa, &session, "blk: { const s = try gpa.alloc(u8, 8); defer gpa.free(s); s[0] = 42; s[7] = 9; break :blk @as(u32, s[0]) + s[7] == 51; }");
     try expectRendersTrue(gpa, &session, "blk: { const s = try gpa.alloc(u32, 4); defer gpa.free(s); for (s, 0..) |*e, i| e.* = @intCast(i * 10); break :blk s[3] == 30; }");
+}
+
+fn expectShimRenders(gpa: std.mem.Allocator, source: []const u8, expected: []const u8) !void {
+    var io_instance: Io.Threaded = .init(gpa, .{});
+    defer io_instance.deinit();
+    const io = io_instance.io();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "prog.zig", .data = source });
+
+    var std_root = try std.Io.Dir.openDirAbsolute(io, @import("build_options").zig_std_dir, .{});
+    defer std_root.close(io);
+    var prog_src: NativeModuleSource = .{ .io = io, .root = tmp.dir };
+    var std_src: NativeModuleSource = .{ .io = io, .root = std_root };
+    var layered = LayeredModuleSource.init(&prog_src.interface, &std_src.interface);
+
+    var pool = try InternPool.init(gpa);
+    defer pool.deinit();
+    const ns = try pool.createNamespace(gpa, .{});
+    var session = Session.init(gpa, &pool, ns);
+    defer session.deinit();
+    session.module_source = &layered.interface;
+    session.runtime.io = io;
+
+    const shim = try InputShape.startMain(gpa, "prog.zig");
+    defer gpa.free(shim);
+
+    var diag: Io.Writer.Allocating = .init(gpa);
+    defer diag.deinit();
+    const value = (try eval.run(&session, shim, &diag.writer)).value.?;
+    var buf: [16]u8 = undefined;
+    var w = Io.Writer.fixed(&buf);
+    try render.render(value, session.intern_pool, &session, &w);
+    try std.testing.expectEqualStrings(expected, w.buffered());
+}
+
+test "runtime start: the callMain shim dispatches on main's signature" {
+    const gpa = std.testing.allocator;
+    try expectShimRenders(gpa, "const std = @import(\"std\");\npub fn main(init: std.process.Init) u8 { _ = init; return 7; }", "7");
+    try expectShimRenders(gpa, "pub fn main() u8 { return 3; }", "3");
+    try expectShimRenders(gpa, "const std = @import(\"std\");\npub fn main(m: std.process.Init.Minimal) u8 { _ = m; return 4; }", "4");
+    try expectShimRenders(gpa, "pub fn main() !u8 { return 5; }", "5");
+}
+
+// Exercises the error-union switch payload binding and the positional file write.
+test "runtime start: a File.Writer over a local buffer drains to the sink" {
+    const gpa = std.testing.allocator;
+    var io_instance: Io.Threaded = .init(gpa, .{});
+    defer io_instance.deinit();
+    const host_io = io_instance.io();
+    var std_root = try std.Io.Dir.openDirAbsolute(host_io, @import("build_options").zig_std_dir, .{});
+    defer std_root.close(host_io);
+    var native: NativeModuleSource = .{ .io = host_io, .root = std_root };
+
+    var sink: Io.Writer.Allocating = .init(gpa);
+    defer sink.deinit();
+    var writer_io: WriterIo = .{ .writer = &sink.writer };
+
+    var pool = try InternPool.init(gpa);
+    defer pool.deinit();
+    const ns = try pool.createNamespace(gpa, .{});
+    var session = Session.init(gpa, &pool, ns);
+    defer session.deinit();
+    session.module_source = &native.interface;
+    session.runtime.io = writer_io.io();
+
+    var diag: Io.Writer.Allocating = .init(gpa);
+    defer diag.deinit();
+    _ = try eval.run(&session, "const std = @import(\"std\"); const io = @import(\"root\").std_options_debug_io;", &diag.writer);
+    _ = try eval.run(&session, "blk: { var buf: [64]u8 = undefined; var fw = std.Io.File.stdout().writer(io, &buf); try fw.interface.writeAll(\"drained!\"); try fw.interface.flush(); break :blk @as(u8, 0); }", &diag.writer);
+    try std.testing.expectEqualStrings("drained!", sink.written());
 }
 
 fn expectRendersTrue(gpa: std.mem.Allocator, session: *Session, src: []const u8) !void {

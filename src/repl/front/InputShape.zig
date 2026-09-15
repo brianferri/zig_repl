@@ -35,6 +35,37 @@ const expression_suffix: []const u8 = ");\n    _ = " ++ expression_value_name ++
 
 pub const max_input_bytes: u32 = 16 * 1024;
 
+/// Source that invokes an imported module's `main`, mirroring `std/start.zig`'s `callMain`: it dispatches
+/// on the first parameter (none, `Init.Minimal`, or full `Init` with the interpreter's intrinsic `io`/`gpa`)
+/// and unwraps an error-union return. Empty args use `std.mem.zeroes` so it compiles where `Args.Vector`
+/// is `void`. Caller frees.
+pub fn startMain(gpa: std.mem.Allocator, path: []const u8) std.mem.Allocator.Error![]u8 {
+    return std.fmt.allocPrint(gpa,
+        \\blk: {{
+        \\    const __start_std = @import("std");
+        \\    const __start_root = @import("{s}");
+        \\    const __start_fn = @typeInfo(@TypeOf(__start_root.main)).@"fn";
+        \\    const __start_result = if (__start_fn.param_types.len == 0)
+        \\        __start_root.main()
+        \\    else if (__start_fn.param_types[0].? == __start_std.process.Init.Minimal)
+        \\        __start_root.main(.{{ .args = __start_std.mem.zeroes(__start_std.process.Args), .environ = .empty }})
+        \\    else full: {{
+        \\        var __start_arena = __start_std.heap.ArenaAllocator.init(@import("root").std_options_allocator);
+        \\        var __start_env: __start_std.process.Environ.Map = .{{ .array_hash_map = .empty, .allocator = @import("root").std_options_allocator }};
+        \\        break :full __start_root.main(.{{
+        \\            .minimal = .{{ .args = __start_std.mem.zeroes(__start_std.process.Args), .environ = .empty }},
+        \\            .arena = &__start_arena,
+        \\            .gpa = @import("root").std_options_allocator,
+        \\            .io = @import("root").std_options_debug_io,
+        \\            .environ_map = &__start_env,
+        \\            .preopens = .empty,
+        \\        }});
+        \\    }};
+        \\    break :blk if (@typeInfo(__start_fn.return_type.?) == .error_union) try __start_result else __start_result;
+        \\}}
+    , .{path});
+}
+
 /// Max bracket-nesting depth accepted. The recursive parse overflows the stack past this (a hard trap
 /// on wasm, whose ceiling cannot be raised); sized well under the observed wasm trap point.
 pub const max_nesting_depth: u32 = 32;

@@ -205,11 +205,10 @@ fn runFile(path: []const u8) !void {
     run_session.runtime.io = session.runtime.io;
     defer run_session.deinit();
 
-    var expr: std.Io.Writer.Allocating = .init(gpa);
-    defer expr.deinit();
-    try expr.writer.print("@import(\"{s}\").main()", .{path});
+    const shim = try InputShape.startMain(gpa, path);
+    defer gpa.free(shim);
 
-    const value = (try eval.report(&run_session, expr.written(), w)) orelse return;
+    const value = (try eval.report(&run_session, shim, w)) orelse return;
     if (value.index == .void_value) return;
     try render_value.render(value, run_session.intern_pool, &run_session, w);
     try w.writeByte('\n');
