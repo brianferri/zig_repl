@@ -70,3 +70,9 @@ test "compliance: @inComptime is true in the always-comptime REPL" {
         }) },
     });
 }
+
+test "compliance: @returnAddress folds to zero" {
+    try compliance.check(a, &.{
+        .{ .src = &.{"@returnAddress()"}, .want = compliance.want(@returnAddress()) },
+    });
+}

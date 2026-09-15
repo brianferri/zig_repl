@@ -12913,6 +12913,8 @@ fn evalExtended(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
 
         .std_lang_value => return sema.evalStdLangValue(extended),
 
+        .ret_addr => return .{ .index = .zero_usize },
+
         .frame => return sema.failUseOfAsync(),
 
         inline else => |op| {
