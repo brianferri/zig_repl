@@ -670,7 +670,8 @@ fn evalInst(sema: *Sema, inst: Zir.Inst.Index, tag: Zir.Inst.Tag) Error!?Value {
         .elem_ptr => sema.evalElemPtr(inst),
         .elem_ptr_node => sema.evalElemPtrNode(inst),
         .elem_val => sema.evalElemVal(inst),
-        .memcpy => sema.evalMemcpy(inst),
+        .memcpy => sema.evalMemcpy(inst, .memcpy),
+        .memmove => sema.evalMemcpy(inst, .memmove),
         .memset => sema.evalMemset(inst),
         .compile_error => sema.evalCompileError(inst),
         .set_eval_branch_quota => sema.evalSetEvalBranchQuota(inst),
@@ -10735,8 +10736,9 @@ fn indexableMemLen(sema: *Sema, value: Value) Error!?u64 {
     }
 }
 
-fn evalMemcpy(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
+fn evalMemcpy(sema: *Sema, inst: Zir.Inst.Index, comptime kind: enum { memcpy, memmove }) Error!?Value {
     const ip = sema.intern_pool;
+    const name = "@" ++ @tagName(kind);
     const bin = sema.binData(inst);
     const dest = try sema.resolveInst(bin.lhs);
     const src = try sema.resolveInst(bin.rhs);
@@ -10745,7 +10747,7 @@ fn evalMemcpy(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
     const src_ty = sema.memOperandType(src) orelse return sema.failMemOperand(src.typeOf(ip));
 
     if (dest_ty.isConstPtr(ip)) {
-        return sema.fail(sema.block, sema.block.nodeOffset(sema.srcNodeOffset(inst)), "@memcpy: cannot copy to constant pointer", .{});
+        return sema.fail(sema.block, sema.block.nodeOffset(sema.srcNodeOffset(inst)), name ++ ": cannot copy to constant pointer", .{});
     }
 
     const dest_elem = dest_ty.indexableElem(ip);
@@ -10754,7 +10756,7 @@ fn evalMemcpy(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
     if (imc != .ok) {
         const err_src = sema.block.nodeOffset(sema.srcNodeOffset(inst));
         const msg = msg: {
-            const msg = try sema.errMsg(err_src, "@memcpy: pointer element type '{f}' cannot coerce into element type '{f}'", .{ src_elem.fmt(ip), dest_elem.fmt(ip) });
+            const msg = try sema.errMsg(err_src, name ++ ": pointer element type '{f}' cannot coerce into element type '{f}'", .{ src_elem.fmt(ip), dest_elem.fmt(ip) });
             errdefer msg.destroy(sema.gpa);
             try imc.report(sema, err_src, msg);
             break :msg msg;
@@ -10765,10 +10767,10 @@ fn evalMemcpy(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
     const dest_len = try sema.indexableMemLen(dest);
     const src_len = try sema.indexableMemLen(src);
     if (dest_len == null and src_len == null) {
-        return sema.fail(sema.block, sema.block.nodeOffset(sema.srcNodeOffset(inst)), "@memcpy: unknown copy length", .{});
+        return sema.fail(sema.block, sema.block.nodeOffset(sema.srcNodeOffset(inst)), name ++ ": unknown copy length", .{});
     }
     if (dest_len != null and src_len != null and dest_len.? != src_len.?) {
-        return sema.fail(sema.block, sema.block.nodeOffset(sema.srcNodeOffset(inst)), "@memcpy: non-matching copy lengths {d} and {d}", .{ dest_len.?, src_len.? });
+        return sema.fail(sema.block, sema.block.nodeOffset(sema.srcNodeOffset(inst)), name ++ ": non-matching copy lengths {d} and {d}", .{ dest_len.?, src_len.? });
     }
     const len = dest_len orelse src_len.?;
     if (len == 0) return null;
@@ -10781,8 +10783,9 @@ fn evalMemcpy(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
     const raw_dest_ptr: Value = if (dest_ty.isSlice(ip)) .{ .index = ip.indexToKey(dest.index).slice.ptr } else dest;
     const raw_src_ptr: Value = if (src_ty.isSlice(ip)) .{ .index = ip.indexToKey(src.index).slice.ptr } else src;
 
-    if (Value.doPointersOverlap(raw_src_ptr, raw_dest_ptr, len, ip)) {
-        return sema.fail(sema.block, sema.block.nodeOffset(sema.srcNodeOffset(inst)), "@memcpy: arguments alias", .{});
+    // `@memmove` permits overlap: the source loads whole before the store, so the move stays well-defined.
+    if (kind == .memcpy and Value.doPointersOverlap(raw_src_ptr, raw_dest_ptr, len, ip)) {
+        return sema.fail(sema.block, sema.block.nodeOffset(sema.srcNodeOffset(inst)), name ++ ": arguments alias", .{});
     }
 
     // @memcpy as a single array load and store.

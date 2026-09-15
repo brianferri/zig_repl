@@ -46,6 +46,27 @@ test "compliance: @memcpy copies a slice range" {
     try compliance.expectDiagnostic(a, &.{"blk: { var dst = [_]u8{ 0, 0 }; const src = [_]u16{ 1, 2 }; @memcpy(dst[0..2], src[0..2]); break :blk dst[0]; }"}, "cannot represent all possible");
 }
 
+test "compliance: @memmove copies, and permits overlap" {
+    try compliance.check(a, &.{
+        .{ .src = &.{"blk: { var dst = [_]u8{ 0, 0, 0 }; const src = [_]u8{ 7, 8, 9 }; @memmove(&dst, &src); break :blk dst[0] + dst[2]; }"}, .want = compliance.want(blk: {
+            var dst = [_]u8{ 0, 0, 0 };
+            const src = [_]u8{ 7, 8, 9 };
+            @memmove(&dst, &src);
+            break :blk dst[0] + dst[2];
+        }) },
+        .{ .src = &.{"blk: { var arr = [_]u8{ 1, 2, 3, 4 }; @memmove(arr[0..3], arr[1..4]); break :blk arr[0] + arr[1] + arr[2]; }"}, .want = compliance.want(blk: {
+            var arr = [_]u8{ 1, 2, 3, 4 };
+            @memmove(arr[0..3], arr[1..4]);
+            break :blk arr[0] + arr[1] + arr[2];
+        }) },
+        .{ .src = &.{"blk: { var arr = [_]u8{ 1, 2, 3, 4 }; @memmove(arr[1..4], arr[0..3]); break :blk arr[1] + arr[2] + arr[3]; }"}, .want = compliance.want(blk: {
+            var arr = [_]u8{ 1, 2, 3, 4 };
+            @memmove(arr[1..4], arr[0..3]);
+            break :blk arr[1] + arr[2] + arr[3];
+        }) },
+    });
+}
+
 test "compliance: @memset writes a value to every element" {
     try compliance.check(a, &.{
         .{ .src = &.{"blk: { var buf: [4]u8 = undefined; @memset(&buf, 7); break :blk buf[0] + buf[3]; }"}, .want = compliance.want(blk: {
