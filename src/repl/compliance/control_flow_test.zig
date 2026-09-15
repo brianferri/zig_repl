@@ -82,6 +82,23 @@ test "compliance: for loops (range and array)" {
             }
             break :blk arr[2];
         }) },
+        .{ .src = &.{"blk: { var arr = [_]u32{ 1, 2, 3, 4 }; const s: []u32 = &arr; for (s) |*e| { e.* += 10; } break :blk arr[0] + arr[3]; }"}, .want = compliance.want(blk: {
+            var arr = [_]u32{ 1, 2, 3, 4 };
+            const s: []u32 = &arr;
+            for (s) |*e| {
+                e.* += 10;
+            }
+            break :blk arr[0] + arr[3];
+        }) },
+        .{ .src = &.{"blk: { var arr = [_]u32{ 0, 0, 0, 0 }; const s: []u32 = &arr; for (s, 0..) |*e, i| { e.* = @intCast(i * 10); } break :blk arr[3]; }"}, .want = compliance.want(blk: {
+            var arr = [_]u32{ 0, 0, 0, 0 };
+            const s: []u32 = &arr;
+            for (s, 0..) |*e, i| {
+                e.* = @intCast(i * 10);
+            }
+            break :blk arr[3];
+        }) },
+        .{ .src = &.{"blk: { const arr = [_]u32{ 1, 2, 3 }; for (arr) |*e| { e.* += 1; } break :blk arr[0]; }"}, .reject = true },
         // A `&array` operand's length comes from the array type, so an undefined destination is a valid loop operand.
         .{ .src = &.{"blk: { var result: [3]u8 = undefined; const src = [_]u8{ 4, 5, 6 }; for (&result, src) |*r, v| { r.* = v; } break :blk result[0] + result[2]; }"}, .want = compliance.want(blk: {
             var result: [3]u8 = undefined;

@@ -667,7 +667,8 @@ fn evalInst(sema: *Sema, inst: Zir.Inst.Index, tag: Zir.Inst.Tag) Error!?Value {
         .validate_array_init_ref_ty => sema.evalValidateArrayInitRefTy(inst),
         .ref => sema.evalRef(inst),
         .elem_ptr_load => sema.evalElemPtrLoad(inst),
-        .elem_ptr, .elem_ptr_node => sema.evalElemPtrNode(inst),
+        .elem_ptr => sema.evalElemPtr(inst),
+        .elem_ptr_node => sema.evalElemPtrNode(inst),
         .elem_val => sema.evalElemVal(inst),
         .memcpy => sema.evalMemcpy(inst),
         .memset => sema.evalMemset(inst),
@@ -10190,6 +10191,26 @@ fn evalElemPtrNode(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
     const array_ptr = try sema.resolveInst(bin.lhs);
     const index = try sema.resolveArrayLen(bin.rhs);
     return try sema.elemPtr(array_ptr, index);
+}
+
+fn evalElemPtr(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
+    const ip = sema.intern_pool;
+    const bin = sema.binData(inst);
+    const array_ptr = try sema.resolveInst(bin.lhs);
+    const index = try sema.resolveArrayLen(bin.rhs);
+    const indexable_ty = array_ptr.typeOf(ip);
+    if (indexable_ty.zigTypeTag(ip) != .pointer) {
+        return sema.failWithOwnedErrorMsg(sema.block, msg: {
+            const src = sema.block.nodeOffset(sema.srcNodeOffset(inst));
+            const msg = try sema.errMsg(src, "pointer capture of non pointer type '{f}'", .{indexable_ty.fmt(ip)});
+            errdefer msg.destroy(sema.gpa);
+            if (indexable_ty.isIndexable(ip)) try sema.errNote(src, msg, "consider using '&' here", .{});
+            break :msg msg;
+        });
+    }
+    try sema.checkIndexable(indexable_ty);
+    try sema.ensureLayoutResolved(indexable_ty.childType(ip).index);
+    return try sema.elemPtrOneLayerOnly(array_ptr, index);
 }
 
 fn evalArrayInitElemPtr(sema: *Sema, inst: Zir.Inst.Index) Error!?Value {
