@@ -1,5 +1,6 @@
-//! The intrinsic `Io`, evaluated by the interpreter (not compiled into the REPL binary) so its overrides
-//! can reference the externs the interpreter supplies; unoverridden slots reuse `Io.failing`.
+//! The intrinsic runtime services (`Io` and heap allocator), lowered and evaluated by the interpreter so
+//! their overrides can reference the externs the interpreter supplies; unoverridden `Io` slots reuse
+//! `Io.failing`.
 
 const std = @import("std");
 const Io = std.Io;
@@ -11,6 +12,9 @@ extern fn __repl_open(path_ptr: [*]const u8, path_len: usize) i64;
 // Returns the byte count read, 0 at end of file, or negative on failure.
 extern fn __repl_read(fd: i64, ptr: [*]u8, len: usize) i64;
 extern fn __repl_close(fd: i64) void;
+// Returns a pointer to `len` fresh bytes, or null on failure.
+extern fn __repl_alloc(len: usize, log2_align: u8) ?[*]u8;
+extern fn __repl_free(ptr: [*]u8, len: usize) void;
 
 fn handleFromIndex(index: i64) Io.File.Handle {
     return if (Io.File.Handle == void) {} else @intCast(index);
@@ -113,3 +117,29 @@ const vtable: Io.VTable = blk: {
 };
 
 pub const io: Io = .{ .userdata = null, .vtable = &vtable };
+
+fn allocFn(_: *anyopaque, len: usize, alignment: std.mem.Alignment, _: usize) ?[*]u8 {
+    return __repl_alloc(len, @intFromEnum(alignment));
+}
+
+// Each request has a distinct backing store, so only a shrink keeps the same base.
+fn resizeFn(_: *anyopaque, memory: []u8, _: std.mem.Alignment, new_len: usize, _: usize) bool {
+    return new_len <= memory.len;
+}
+
+fn remapFn(_: *anyopaque, memory: []u8, _: std.mem.Alignment, new_len: usize, _: usize) ?[*]u8 {
+    return if (new_len <= memory.len) memory.ptr else null;
+}
+
+fn freeFn(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void {
+    __repl_free(memory.ptr, memory.len);
+}
+
+const alloc_vtable: std.mem.Allocator.VTable = .{
+    .alloc = allocFn,
+    .resize = resizeFn,
+    .remap = remapFn,
+    .free = freeFn,
+};
+
+pub const allocator: std.mem.Allocator = .{ .ptr = undefined, .vtable = &alloc_vtable };

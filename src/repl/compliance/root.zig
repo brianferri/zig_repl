@@ -38,7 +38,7 @@ pub fn check(gpa: std.mem.Allocator, cases: []const Case) !void {
     for (cases) |case| {
         if (case.skip) continue;
         if (case.reject) {
-            if (replRun(gpa, case.src)) |out| {
+            if (replRun(gpa, case.src, null)) |out| {
                 gpa.free(out);
                 std.debug.print("expected rejection but evaluated: {s}\n", .{case.src[case.src.len - 1]});
                 return error.TestUnexpectedSuccess;
@@ -48,7 +48,7 @@ pub fn check(gpa: std.mem.Allocator, cases: []const Case) !void {
                 oracle_diverged = true;
             }
         } else {
-            const actual = try replRun(gpa, case.src);
+            const actual = try replRun(gpa, case.src, null);
             defer gpa.free(actual);
             std.testing.expectEqualStrings(normalize(case.want orelse case.rendered.?), normalize(actual)) catch |err| {
                 std.debug.print("mismatch for: {s}\n", .{case.src[case.src.len - 1]});
@@ -152,7 +152,7 @@ test "fuzz: the evaluator survives arbitrary zig source" {
 test "fuzz-harness: a pathological comptime allocation fails gracefully" {
     var capped: CappedAllocator = .{ .child = std.testing.allocator, .max_alloc_bytes = 512 * 1024 * 1024 };
     const gpa = capped.allocator();
-    const out = replRun(gpa, &.{"-306690 <<| 95721572180"}) catch return;
+    const out = replRun(gpa, &.{"-306690 <<| 95721572180"}, null) catch return;
     gpa.free(out);
 }
 
@@ -163,6 +163,54 @@ test "fuzz: runtime mutable-global store/load round-trips" {
     try std.testing.fuzz({}, fuzzRuntime, .{});
 }
 
+// Exercise the intrinsic heap: allocate a slice, zero it by reference, store through random indices, and
+// read one back. The grammar stays well-defined (bounds hold, every element is initialized), so a read
+// that disagrees with the shadow model is a real defect in the allocator, slice indexing, or by-ref
+// iteration path.
+test "fuzz: intrinsic-heap alloc, by-ref init, and indexed store/load round-trips" {
+    try std.testing.fuzz({}, fuzzHeap, .{});
+}
+
+fn fuzzHeap(_: void, smith: *std.testing.Smith) anyerror!void {
+    var capped: CappedAllocator = .{ .child = std.testing.allocator, .max_alloc_bytes = 512 * 1024 * 1024 };
+    const gpa = capped.allocator();
+    var io_instance: Io.Threaded = .init(gpa, .{});
+    defer io_instance.deinit();
+    var prog: Io.Writer.Allocating = .init(gpa);
+    defer prog.deinit();
+    const expected = genHeapProgram(smith, &prog.writer) catch return;
+    const out = replRun(gpa, &.{prog.written()}, io_instance.io()) catch return;
+    defer gpa.free(out);
+    var expected_buf: [32]u8 = undefined;
+    const expected_str = std.fmt.bufPrint(&expected_buf, "{d}", .{expected}) catch return;
+    std.testing.expectEqualStrings(expected_str, normalize(out)) catch |err| {
+        std.debug.print("heap store/load mismatch for:\n{s}\n", .{prog.written()});
+        return err;
+    };
+}
+
+/// Emit a program that allocates a `[]u32` from the intrinsic heap, initializes it by reference, stores
+/// through random in-bounds indices, and reads one back, returning the value that read must produce.
+fn genHeapProgram(smith: *std.testing.Smith, w: *Io.Writer) !u64 {
+    const max_ops = 8;
+    var model = [_]u32{ 0, 0, 0, 0 };
+    const len = smith.index(model.len) + 1;
+    try w.writeAll("blk: {\n");
+    try w.writeAll("const gpa = @import(\"root\").std_options_allocator;\n");
+    try w.print("const s = try gpa.alloc(u32, {d});\n", .{len});
+    try w.writeAll("defer gpa.free(s);\n");
+    try w.writeAll("for (s) |*e| e.* = 0;\n");
+    for (0..max_ops) |_| {
+        if (smith.eos()) break;
+        const i = smith.index(len);
+        model[i] = smith.value(u32);
+        try w.print("s[{d}] = {d};\n", .{ i, model[i] });
+    }
+    const r = smith.index(len);
+    try w.print("break :blk s[{d}];\n}}", .{r});
+    return model[r];
+}
+
 fn fuzzRuntime(_: void, smith: *std.testing.Smith) anyerror!void {
     var capped: CappedAllocator = .{ .child = std.testing.allocator, .max_alloc_bytes = 512 * 1024 * 1024 };
     const gpa = capped.allocator();
@@ -171,7 +219,7 @@ fn fuzzRuntime(_: void, smith: *std.testing.Smith) anyerror!void {
     const expected = genRuntimeProgram(smith, &prog.writer) catch return;
     // A rejected run means the REPL does not yet support the generated combination; that
     // is not a store/load defect, so tolerate it. A run that succeeds must round-trip.
-    const out = replRun(gpa, &.{prog.written()}) catch return;
+    const out = replRun(gpa, &.{prog.written()}, null) catch return;
     defer gpa.free(out);
     var expected_buf: [32]u8 = undefined;
     const expected_str = std.fmt.bufPrint(&expected_buf, "{d}", .{expected}) catch return;
@@ -347,10 +395,10 @@ const CappedAllocator = struct {
 /// Run `inputs` through a fresh session and return the rendered last value. The
 /// session is wired to the real std library, so cases using `@import("std")` (e.g.
 /// `@reduce`, whose op is a `std.builtin.ReduceOp`) resolve.
-fn replRun(gpa: std.mem.Allocator, inputs: []const []const u8) ![]u8 {
+fn replRun(gpa: std.mem.Allocator, inputs: []const []const u8, runtime_io: ?std.Io) ![]u8 {
     var io_instance: Io.Threaded = .init(gpa, .{});
     defer io_instance.deinit();
-    const io = io_instance.io();
+    const io = runtime_io orelse io_instance.io();
     var root = try std.Io.Dir.openDirAbsolute(io, @import("build_options").zig_std_dir, .{});
     defer root.close(io);
     var native: NativeModuleSource = .{ .io = io, .root = root };
@@ -361,6 +409,9 @@ fn replRun(gpa: std.mem.Allocator, inputs: []const []const u8) ![]u8 {
     var session = Session.init(gpa, &pool, ns);
     defer session.deinit();
     session.module_source = &native.interface;
+    // A runtime Io installs the intrinsic services (Io, heap), so a case reaching them passes one; the
+    // rest pass null to skip the per-session install of the intrinsic module.
+    session.runtime.io = runtime_io;
 
     var diag: Io.Writer.Allocating = .init(gpa);
     defer diag.deinit();
@@ -531,6 +582,31 @@ test "runtime I/O: close frees the descriptor and the handle table stays bounded
         \\}
     );
     try std.testing.expectEqual(@as(usize, 1), session.runtime.open_files.items.len);
+}
+
+test "runtime allocator: alloc, free, and typed by-ref iteration round-trip through the intrinsic heap" {
+    const gpa = std.testing.allocator;
+    var io_instance: Io.Threaded = .init(gpa, .{});
+    defer io_instance.deinit();
+    const io = io_instance.io();
+    var root = try std.Io.Dir.openDirAbsolute(io, @import("build_options").zig_std_dir, .{});
+    defer root.close(io);
+    var native: NativeModuleSource = .{ .io = io, .root = root };
+
+    var pool = try InternPool.init(gpa);
+    defer pool.deinit();
+    const ns = try pool.createNamespace(gpa, .{});
+    var session = Session.init(gpa, &pool, ns);
+    defer session.deinit();
+    session.module_source = &native.interface;
+    session.runtime.io = io;
+
+    var diag: Io.Writer.Allocating = .init(gpa);
+    defer diag.deinit();
+
+    _ = try eval.run(&session, "const std = @import(\"std\"); const gpa = @import(\"root\").std_options_allocator;", &diag.writer);
+    try expectRendersTrue(gpa, &session, "blk: { const s = try gpa.alloc(u8, 8); defer gpa.free(s); s[0] = 42; s[7] = 9; break :blk @as(u32, s[0]) + s[7] == 51; }");
+    try expectRendersTrue(gpa, &session, "blk: { const s = try gpa.alloc(u32, 4); defer gpa.free(s); for (s, 0..) |*e, i| e.* = @intCast(i * 10); break :blk s[3] == 30; }");
 }
 
 fn expectRendersTrue(gpa: std.mem.Allocator, session: *Session, src: []const u8) !void {

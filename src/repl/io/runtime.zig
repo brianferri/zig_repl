@@ -25,16 +25,22 @@ pub fn install(sema: *Sema, impl_source: [:0]const u8) Sema.Error!void {
     if (session.module_source == null or session.runtime.io == null) return;
     session.runtime.installed = true;
 
-    const ip = sema.intern_pool;
     const impl_ty = sema.lowerModule("std.options.debug_io", impl_source) catch return;
-    const io_name = try ip.getOrPutString(sema.gpa, "io", .no_embedded_nulls);
-    const io_val = (sema.containerDeclByName(impl_ty, io_name) catch return) orelse return;
+    try bindRootDecl(sema, impl_ty, "io", "std_options_debug_io");
+    try bindRootDecl(sema, impl_ty, "allocator", "std_options_allocator");
+}
 
-    const name = try ip.getOrPutString(sema.gpa, "std_options_debug_io", .no_embedded_nulls);
+/// Publishes an impl-module value as a root-namespace decl, so evaluated code reaches it via `@import("root")`.
+fn bindRootDecl(sema: *Sema, impl_ty: InternPool.Index, decl_name: []const u8, root_name: []const u8) Sema.Error!void {
+    const ip = sema.intern_pool;
+    const session = sema.session.?;
+    const decl = try ip.getOrPutString(sema.gpa, decl_name, .no_embedded_nulls);
+    const val = (sema.containerDeclByName(impl_ty, decl) catch return) orelse return;
+    const name = try ip.getOrPutString(sema.gpa, root_name, .no_embedded_nulls);
     const nav = try ip.createNav(sema.gpa, name, name);
     ip.navPtr(nav).resolved = .{
-        .type = io_val.typeOf(ip).toIndex(),
-        .value = io_val.index,
+        .type = val.typeOf(ip).toIndex(),
+        .value = val.index,
         .@"align" = .none,
         .@"linksection" = .none,
         .@"addrspace" = .generic,
@@ -99,7 +105,42 @@ pub fn callIntrinsic(
         return try close(sema, fd);
     }
 
+    if (name.eqlSlice("__repl_alloc", ip)) {
+        assert(param_types.len == 2);
+        assert(explicit_len == 2);
+        const len = try resolveArg(sema, args_body, explicit_len, 0, param_types[0], inst);
+        _ = try resolveArg(sema, args_body, explicit_len, 1, param_types[1], inst);
+        return try alloc(sema, len);
+    }
+
+    if (name.eqlSlice("__repl_free", ip)) {
+        assert(param_types.len == 2);
+        assert(explicit_len == 2);
+        _ = try resolveArg(sema, args_body, explicit_len, 0, param_types[0], inst);
+        _ = try resolveArg(sema, args_body, explicit_len, 1, param_types[1], inst);
+        return .{ .index = .void_value };
+    }
+
     return null;
+}
+
+/// The interpreter's pointers are structural, so the requested alignment is moot; a natural-alignment
+/// comptime alloc backs the request. Null on a bad length.
+fn alloc(sema: *Sema, len_val: Value) Sema.Error!Value {
+    const ip = sema.intern_pool;
+    const many_ty = try ip.internPtrType(.{ .child = .u8_type, .flags = .{ .size = .many } });
+    const opt_ty = try ip.internOptionalType(many_ty);
+    const len: u64 = intOf(ip, len_val.index) orelse
+        return .{ .index = try ip.internOpt(.{ .ty = opt_ty, .val = .none }), .is_comptime = false };
+    const array_ty = try ip.internArrayType(.{ .len = len, .child = .u8_type });
+    const undef = try ip.get(.{ .undef = array_ty });
+    const array_ptr = try sema.pushComptimeAlloc(array_ty, .{ .index = undef }, false, .none);
+    const many_ptr = try ip.internPtr(.{
+        .ty = many_ty,
+        .base_addr = ip.indexToKey(array_ptr.index).ptr.base_addr,
+        .byte_offset = 0,
+    });
+    return .{ .index = try ip.internOpt(.{ .ty = opt_ty, .val = many_ptr }), .is_comptime = false };
 }
 
 fn i64Value(ip: *InternPool, n: i64) Sema.Error!Value {
