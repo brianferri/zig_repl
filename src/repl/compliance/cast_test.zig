@@ -54,7 +54,7 @@ test "compliance: int/float casts and coercions" {
         .{ .src = &.{"@as(u8, @truncate(@as(u32, 0x1234)))"}, .want = compliance.want(@as(u8, @truncate(@as(u32, 0x1234)))) },
         .{ .src = &.{"@as(u32, @bitCast(@as(f32, 1.5)))"}, .want = compliance.want(@as(u32, @bitCast(@as(f32, 1.5)))) },
         .{ .src = &.{"@as(u8, @bitCast(@as(i8, -1)))"}, .want = compliance.want(@as(u8, @bitCast(@as(i8, -1)))) },
-        // @bitCast to/from a vector routes through the packed-memory serializer.
+        // ? @bitCast to/from a vector routes through the packed-memory serializer.
         .{ .src = &.{"@as(@Vector(4, u8), @bitCast(@as(u32, 0x04030201)))"}, .want = compliance.want(@as(@Vector(4, u8), @bitCast(@as(u32, 0x04030201)))) },
         .{ .src = &.{"@as(u32, @bitCast(@as(@Vector(4, u8), @bitCast(@as(u32, 0x04030201)))))"}, .want = compliance.want(@as(u32, @bitCast(@as(@Vector(4, u8), @bitCast(@as(u32, 0x04030201)))))) },
         .{ .src = &.{"@as(usize, 100) + 1"}, .want = compliance.want(@as(usize, 100) + 1) },
@@ -141,32 +141,34 @@ test "compliance: bit_not and negate" {
     });
 }
 
+// A line is a container-level initializer, where `try` has no function to return from, so the error
+// unions unwrap with `catch unreachable`.
 test "compliance: @ptrCast and @alignCast peel a wrapping error-union result type" {
     try compliance.check(a, &.{
-        .{ .src = &.{"blk: { var x: u8 = 5; const S = struct { fn f(p: *u8) error{X}!*u8 { return @ptrCast(p); } }; break :blk (try S.f(&x)).*; }"}, .want = compliance.want(blk: {
+        .{ .src = &.{"blk: { var x: u8 = 5; const S = struct { fn f(p: *u8) error{X}!*u8 { return @ptrCast(p); } }; break :blk (S.f(&x) catch unreachable).*; }"}, .want = compliance.want(blk: {
             var x: u8 = 5;
             const S = struct {
                 fn f(p: *u8) error{X}!*u8 {
                     return @ptrCast(p);
                 }
             };
-            break :blk (try S.f(&x)).*;
+            break :blk (S.f(&x) catch unreachable).*;
         }) },
-        .{ .src = &.{"blk: { var buf = [_]u8{ 1, 2, 3, 4 }; const S = struct { fn f(p: *[4]u8) error{X}![*]align(1) u8 { return @ptrCast(p); } }; const q = try S.f(&buf); break :blk q[2]; }"}, .want = compliance.want(blk: {
+        .{ .src = &.{"blk: { var buf = [_]u8{ 1, 2, 3, 4 }; const S = struct { fn f(p: *[4]u8) error{X}![*]align(1) u8 { return @ptrCast(p); } }; const q = S.f(&buf) catch unreachable; break :blk q[2]; }"}, .want = compliance.want(blk: {
             var buf = [_]u8{ 1, 2, 3, 4 };
             const S = struct {
                 fn f(p: *[4]u8) error{X}![*]align(1) u8 {
                     return @ptrCast(p);
                 }
             };
-            const q = try S.f(&buf);
+            const q = S.f(&buf) catch unreachable;
             break :blk q[2];
         }) },
-        .{ .src = &.{"blk: { var y: u8 = 5; const p: *u8 = &y; const q: error{X}!?*u8 = @ptrCast(p); break :blk (try q).?.*; }"}, .want = compliance.want(blk: {
+        .{ .src = &.{"blk: { var y: u8 = 5; const p: *u8 = &y; const q: error{X}!?*u8 = @ptrCast(p); break :blk (q catch unreachable).?.*; }"}, .want = compliance.want(blk: {
             var y: u8 = 5;
             const p: *u8 = &y;
             const q: error{X}!?*u8 = @ptrCast(p);
-            break :blk (try q).?.*;
+            break :blk (q catch unreachable).?.*;
         }) },
     });
 }
