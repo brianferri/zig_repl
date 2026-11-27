@@ -54,6 +54,17 @@ test "compliance: function calls resolve same-input and cross-line" {
             }),
         },
         .{
+            .src = &.{"fn twice(x: u32) u32 { return x + x; } twice(21)"},
+            .want = compliance.want(blk: {
+                const twice = struct {
+                    fn twice(x: u32) u32 {
+                        return x + x;
+                    }
+                }.twice;
+                break :blk twice(21);
+            }),
+        },
+        .{
             .src = &.{ "fn id(x: u32) u32 { return x; }", "id(42)" },
             .want = compliance.want(blk: {
                 const id = struct {
@@ -90,7 +101,8 @@ test "compliance: function calls resolve same-input and cross-line" {
 }
 
 test "compliance: a call resolves a fn-pointer field, binding no receiver" {
-    // `x.f(args)` where `f` holds a callable calls the field, not a method -- the std `Io` dispatch mechanism.
+    // ? `x.f(args)` where `f` holds a callable calls the field,
+    // the mechanism std's `Io` dispatches through.
     try compliance.check(a, &.{
         .{ .src = &.{"blk: { const S = struct { f: *const fn (u8) u8 }; const s: S = .{ .f = struct { fn dbl(x: u8) u8 { return x *% 2; } }.dbl }; break :blk s.f(3); }"}, .want = compliance.want(blk: {
             const S = struct { f: *const fn (u8) u8 };
@@ -111,7 +123,7 @@ test "compliance: a call resolves a fn-pointer field, binding no receiver" {
             const p = &s;
             break :blk p.f(3);
         }) },
-        // A `comptime` field binds through the comptime-field value directly, not a materialized field pointer.
+        // ? A `comptime` field's call binds through the comptime-field value itself.
         .{ .src = &.{"blk: { const S = struct { comptime f: *const fn (u8) u8 = struct { fn dbl(x: u8) u8 { return x *% 2; } }.dbl }; const s: S = .{}; break :blk s.f(21); }"}, .want = compliance.want(blk: {
             const S = struct {
                 comptime f: *const fn (u8) u8 = struct {
@@ -190,7 +202,7 @@ test "compliance: defer runs at scope exit in LIFO order over live state" {
 
 test "compliance: a later arg's result type resolves from an earlier comptime param" {
     try compliance.check(a, &.{
-        // @intCast's destination is the dependent param type T, bound by the first arg.
+        // ? @intCast's destination is the dependent param type T, bound by the first arg.
         .{ .src = &.{"blk: { const F = struct { fn f(comptime T: type, x: T) T { return x; } }; break :blk F.f(u32, @intCast(@as(u64, 7))); }"}, .want = compliance.want(blk: {
             const F = struct {
                 fn f(comptime T: type, x: T) T {
@@ -201,9 +213,10 @@ test "compliance: a later arg's result type resolves from an earlier comptime pa
         }) },
         .{ .src = &.{ "const std = @import(\"std\");", "std.math.log2(@as(u32, 48))" }, .want = compliance.want(std.math.log2(@as(u32, 48))) },
         .{ .src = &.{ "const std = @import(\"std\");", "std.math.gcd(@as(u32, 48), 36)" }, .want = compliance.want(std.math.gcd(@as(u32, 48), 36)) },
-        // A comptime-only arg to an anytype param stays comptime-known, so it peers with a runtime int.
+        // ? A comptime-only arg to an anytype param stays comptime-known,
+        // so it peers with a runtime int.
         .{ .src = &.{ "const std = @import(\"std\");", "std.math.IntFittingRange(0, 48)" }, .want = compliance.want(std.math.IntFittingRange(0, 48)) },
-        // Reflecting a runtime param's type (@sizeOf of @TypeOf) yields a comptime-known
+        // ? Reflecting a runtime param's type (@sizeOf of @TypeOf) yields a comptime-known
         // comptime_int, so it peers with a concrete int instead of reading as runtime.
         .{ .src = &.{"blk: { const F = struct { fn f(x: f64) i32 { const b: comptime_int = @sizeOf(@TypeOf(x)); return @as(i32, 5) - b; } }; break :blk F.f(2.0); }"}, .want = compliance.want(blk: {
             const F = struct {
