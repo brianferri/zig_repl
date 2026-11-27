@@ -262,9 +262,11 @@ test "compliance: @splat broadcasts a scalar to a vector or array" {
             const v: @Vector(4, u8) = @splat(x);
             break :blk v[0] + x;
         }) },
-        .{ .src = &.{"blk: { const x: i32 = @splat(5); break :blk x; }"}, .reject = true },
+        .{ .src = &.{"blk: { const x: i32 = @splat(5); break :blk x; }"}, .want = compliance.want(blk: {
+            const x: i32 = @splat(5);
+            break :blk x;
+        }) },
     });
-    try compliance.expectDiagnostic(a, &.{"blk: { const x: i32 = @splat(5); break :blk x; }"}, "expected array or vector type, found 'i32'");
 }
 
 test "compliance: @Vector lane-wise bitwise, shift, and negation" {
