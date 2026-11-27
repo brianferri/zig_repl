@@ -1,97 +1,207 @@
-//! Wasm frontend entry: a line-in / text-out REPL the browser drives. The result buffer is a module global,
-//! reset at the start of each call and read via `replResultPtr`/`replResultLen` before the next.
+//! The browser REPL's wasm entry: an export-driven module over the real compiler.
+//!
+//! The browser keeps its sessions alive across inputs, so the module exports functions the host
+//! calls per line; a `_start` loop would exit and free them after one line. The compiler's
+//! filesystem is WASI: the host supplies `/lib/std` and `/cache` as preopens through a
+//! `wasi_snapshot_preview1` shim, and the environment's files live in `/cache/project`.
+//!
+//! The ABI is line-in / text-out through fixed buffers: the host writes an input of up to
+//! `replInputBytesMax` bytes into the input buffer, calls an export with its length, then reads the
+//! result out of the result buffer. Views into linear memory must be taken after each call, since
+//! allocation can grow (and move) memory.
+//!
+//! Two sessions run side by side: the REPL's, which keeps every line, and the explorer's, which
+//! previews one snippet at a time and is reset before each, so exploring leaves the REPL unchanged.
 
 const std = @import("std");
 const repl = @import("repl");
-const drivers_wasm = @import("drivers_wasm");
+const drivers_wasm = @import("drivers").wasm;
 
-const eval = repl.eval;
 const Session = repl.Session;
-const InternPool = repl.sema.InternPool;
-const InputShape = repl.front.InputShape;
-const render_value = repl.render.Value;
-const Type = repl.sema.Type;
-const outline = drivers_wasm.outline;
 const Commands = drivers_wasm.commands;
+const assert = std.debug.assert;
 const LineInput = drivers_wasm.LineInput;
 const themes = drivers_wasm.themes;
 
-// `wasm_allocator` grows linear memory as needed, which detaches the host's view of
-// `memory.buffer`; the page re-reads it after every call that allocates.
 const gpa = std.heap.wasm_allocator;
 
-// The standard library, gzip-tarred into the binary by `build.zig`. Freestanding
-// wasm has no filesystem, so this is how `@import("std")` resolves here.
-const embedded_std = @embedFile("embedded_std");
+const zig_lib = "/lib";
+const cache_dir = "/cache";
+/// Where the REPL's and the explorer's sessions grow their source files, in the cache directory.
+const session_dir = "repl_session";
+const explorer_dir = "explorer_session";
+/// Where the environment's files live, in the cache directory; the host writes them there.
+const project_dir = "project";
 
-var pool: InternPool = undefined;
-var session: Session = undefined;
-var module_source: repl.module.Buffer = undefined;
-// The user's editable files, stacked over the embedded std by `project`: an
-// `@import` resolves from `vfs` first and falls through to `module_source`.
-var vfs: repl.module.Vfs = undefined;
-var project: repl.module.Layered = undefined;
-var output: std.Io.Writer.Allocating = undefined;
-// Freestanding wasm has no OS `Io`, so the host Io the interpreter delegates to is one backed by
-// `output`: its stderr routes to the result buffer, so evaluated `std.debug.print` lands inline with
-// rendered values.
-var host_io: repl.io.WriterIo = undefined;
+const input_bytes_max = 16 * 1024;
+const result_bytes_max = 256 * 1024;
+/// The largest environment file read whole, to check its nesting before a run.
+const source_bytes_max: std.Io.Limit = .limited(16 * 1024 * 1024);
+const nesting_depth_max = repl.InputShape.max_nesting_depth;
+
+var input_buffer: [input_bytes_max]u8 = undefined;
+var result_buffer: [result_bytes_max]u8 = undefined;
+var result_len: usize = 0;
+var session: ?*Session = null;
+var explorer: ?*Session = null;
+
+/// The previews the explorer's session runs before a fresh session replaces it. The compiler's
+/// intern pool only grows, by about a kibibyte per distinct snippet (measured 2026-11-23), so the
+/// replacement bounds the explorer's memory; standing a session up takes about a second.
+const explorer_previews_max = 1024;
+var explorer_previews: u32 = 0;
 var line_input: LineInput = undefined;
-var ready = false;
 
-/// Set up the interpreter. Safe to call more than once; later calls are
-/// no-ops. Returns false if setup allocation failed.
-export fn replInit() bool {
-    if (ready) return true;
-    pool = InternPool.init(gpa) catch return false;
-    const root_namespace = pool.createNamespace(gpa, .{}) catch return false;
-    session = Session.init(gpa, &pool, root_namespace);
-    module_source = repl.module.Buffer.init(gpa, embedded_std) catch return false;
-    vfs = repl.module.Vfs.init(gpa);
-    project = repl.module.Layered.init(&vfs.interface, &module_source.interface);
-    session.module_source = &project.interface;
-    output = .init(gpa);
-    // Route every runtime leaf through this host Io; its stderr lands in `output` and
-    // bypasses the freestanding posix stack the default debug writer would reach.
-    host_io = .{ .writer = &output.writer };
-    session.runtime.io = host_io.io();
-    line_input.setup(gpa);
-    ready = true;
-    return true;
+/// The address the host writes an input into before calling an export with its length.
+export fn replInputPtr() [*]u8 {
+    return &input_buffer;
 }
 
-/// The matching `replEval` frees the returned buffer; null on allocation failure.
-export fn replAlloc(len: usize) ?[*]u8 {
-    const buf = gpa.alloc(u8, len) catch return null;
-    return buf.ptr;
-}
-
-/// The `ptr` buffer is freed here; the rendered result and diagnostics land in the result buffer, read
-/// via `replResultPtr`/`replResultLen` before the next call.
-export fn replEval(ptr: [*]u8, len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(ptr[0..len]);
-    output.clearRetainingCapacity();
-    dispatch(ptr[0..len]) catch |err| {
-        output.writer.print("internal error: {s}\n", .{@errorName(err)}) catch {};
-    };
+/// The most bytes the input buffer holds.
+export fn replInputBytesMax() usize {
+    return input_bytes_max;
 }
 
 export fn replResultPtr() [*]const u8 {
-    return output.written().ptr;
+    return &result_buffer;
 }
 
 export fn replResultLen() usize {
-    return output.written().len;
+    return result_len;
 }
 
-/// Feed `len` bytes of xterm key sequences (the `ptr` buffer, freed here) to the
-/// shared line editor. Read `replInputBuffer*`/`replInputCursor` afterward to
-/// render, and `replInputTakeSubmitted` for a completed line to `replEval`.
-export fn replInputFeed(ptr: [*]u8, len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(ptr[0..len]);
-    line_input.feed(ptr[0..len]) catch {};
+/// Stands up the REPL's and the explorer's sessions against the WASI preopens. Returns false if the
+/// compiler fails to come up (a missing or unreadable standard library). Idempotent.
+export fn replInit() bool {
+    if (session != null) return true;
+
+    const repl_session = Session.init(gpa, zig_lib, cache_dir, session_dir) catch return false;
+    explorer = Session.init(gpa, zig_lib, cache_dir, explorer_dir) catch {
+        repl_session.deinit();
+        return false;
+    };
+    line_input.setup(gpa);
+    session = repl_session;
+    return true;
+}
+
+/// The first `len` input bytes, trimmed, or null when they are blank or longer than the input
+/// buffer holds; an over-long input is reported to `writer`.
+fn inputTrimmed(len: usize, writer: *std.Io.Writer) ?[]const u8 {
+    if (len > input_bytes_max) {
+        writer.print("input too long: {d} bytes (max {d})\n", .{ len, input_bytes_max }) catch {};
+        return null;
+    }
+
+    const input = std.mem.trim(u8, input_buffer[0..len], " \t\r\n");
+    if (input.len == 0) return null;
+    return input;
+}
+
+/// Evaluates the first `len` input bytes in the REPL's session, leaving what the line printed and
+/// its rendered value (or the analysis error) in the result buffer. A declaration renders nothing;
+/// a line starting with `:` runs a command (see `drivers_wasm.commands`).
+export fn replEval(len: usize) void {
+    result_len = 0;
+    const active = session orelse return;
+
+    var writer = std.Io.Writer.fixed(&result_buffer);
+    defer result_len = writer.end;
+    const input = inputTrimmed(len, &writer) orelse return;
+
+    if (input[0] == ':') {
+        Commands.dispatch(active, input[1..], &writer) catch |err| reportStop(&writer, err);
+        return;
+    }
+
+    const zcu = active.zcu();
+    const result = repl.eval.report(active, input, &writer) catch |err| {
+        return reportStop(&writer, err);
+    };
+    const value = result orelse return;
+    repl.render.Value.render(value, zcu, &writer) catch |err| return reportStop(&writer, err);
+    writer.writeByte('\n') catch |err| reportStop(&writer, err);
+}
+
+/// Ends a result an error stopped. A full result buffer ends with `Session.truncated_marker` in
+/// place of its last bytes; any other error is named.
+fn reportStop(writer: *std.Io.Writer, err: anyerror) void {
+    if (err != error.WriteFailed) {
+        if (writer.print("internal error: {t}\n", .{err})) return else |_| {}
+    }
+    const marker = Session.truncated_marker;
+    writer.end = writer.buffer.len - marker.len;
+    writer.writeAll(marker) catch unreachable;
+}
+
+/// Evaluates the first `len` input bytes in the explorer's session, leaving `=> value   type: T`
+/// (or the analysis error) in the result buffer. The session is reset first, so the snippet sees
+/// only its own declarations and the REPL's session is untouched.
+export fn replPreview(len: usize) void {
+    result_len = 0;
+    var active = explorer orelse return;
+
+    var writer = std.Io.Writer.fixed(&result_buffer);
+    defer result_len = writer.end;
+    const input = inputTrimmed(len, &writer) orelse return;
+
+    assert(explorer_previews <= explorer_previews_max);
+    if (explorer_previews == explorer_previews_max) {
+        active.deinit();
+        explorer = null;
+        explorer_previews = 0;
+        active = Session.init(gpa, zig_lib, cache_dir, explorer_dir) catch |err| {
+            writer.print("the explorer failed to restart: {t}\n", .{err}) catch {};
+            return;
+        };
+        explorer = active;
+    }
+    explorer_previews += 1;
+
+    active.reset() catch |err| return reportStop(&writer, err);
+    const result = repl.eval.report(active, input, &writer) catch |err| {
+        return reportStop(&writer, err);
+    };
+    const value = result orelse return;
+    const zcu = active.zcu();
+    writer.writeAll("=> ") catch |err| return reportStop(&writer, err);
+    repl.render.Value.render(value, zcu, &writer) catch |err| return reportStop(&writer, err);
+    const type_text = "   type: {f}\n";
+    writer.print(type_text, .{value.typeOf(zcu).fmt(zcu)}) catch |err| reportStop(&writer, err);
+}
+
+/// Outlines the first `len` input bytes as `{ source, ast, zir }` JSON in the result buffer. The
+/// explorer parses and lowers the snippet standalone; a fresh arena per call bounds its scratch.
+export fn replExplore(len: usize) void {
+    result_len = 0;
+
+    var writer = std.Io.Writer.fixed(&result_buffer);
+    defer result_len = writer.end;
+    if (len > input_bytes_max) {
+        repl.explore.emitEmpty(&writer, "input too long") catch {};
+        return;
+    }
+    const input = std.mem.trim(u8, input_buffer[0..len], " \t\r\n");
+    if (input.len == 0) {
+        repl.explore.emitEmpty(&writer, null) catch {};
+        return;
+    }
+
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    repl.explore.writeJson(arena.allocator(), input, &writer) catch |err| {
+        writer.end = 0;
+        repl.explore.emitEmpty(&writer, @errorName(err)) catch {};
+    };
+}
+
+/// Feeds the first `len` input bytes, xterm key sequences, to the shared line editor. Read
+/// `replInputBuffer*`/`replInputCursor` afterward to render, and `replInputTakeSubmitted` for a
+/// completed line to evaluate.
+export fn replInputFeed(len: usize) void {
+    if (session == null) return;
+    if (len > input_bytes_max) return;
+    line_input.feed(input_buffer[0..len]) catch {};
 }
 
 export fn replInputBufferPtr() [*]const u8 {
@@ -106,8 +216,8 @@ export fn replInputCursor() usize {
     return line_input.cursor();
 }
 
-/// The length of a line submitted since the last call (Enter was pressed), or
-/// -1 if none; read the bytes at `replInputSubmittedPtr`. Consumed once.
+/// The length of a line submitted since the last call (Enter was pressed), or -1 if none; read the
+/// bytes at `replInputSubmittedPtr`. Consumed once.
 export fn replInputTakeSubmitted() isize {
     if (line_input.takeSubmitted()) |line| return @intCast(line.len);
     return -1;
@@ -117,16 +227,14 @@ export fn replInputSubmittedPtr() [*]const u8 {
     return line_input.submitted.items.ptr;
 }
 
-/// Write the registered themes as JSON into the result buffer, so a graphical
-/// frontend paints its surfaces and prompt from the same registry the tty draws from.
+/// Writes the registered themes as JSON into the result buffer, so a graphical frontend paints its
+/// surfaces and prompt from the same registry the tty draws from.
 export fn replThemes() void {
-    if (!ready and !replInit()) return;
-    output.clearRetainingCapacity();
-    writeThemesJson(&output.writer) catch {};
-}
+    result_len = 0;
+    var writer = std.Io.Writer.fixed(&result_buffer);
+    defer result_len = writer.end;
 
-fn writeThemesJson(w: *std.Io.Writer) !void {
-    // Project away the prompt text and its SGR bytes; std.json renders the rest.
+    // ? Project away the prompt text and its SGR bytes; std.json renders the rest.
     const Entry = struct {
         name: []const u8,
         accent: themes.Theme.Rgb,
@@ -134,191 +242,137 @@ fn writeThemesJson(w: *std.Io.Writer) !void {
     };
     var entries: [themes.themes.len]Entry = undefined;
     for (themes.themes, &entries) |theme, *entry| {
-        entry.* = .{ .name = theme.name, .accent = theme.primary.color.rgb, .palette = theme.palette };
-    }
-    try std.json.Stringify.value(entries[0..], .{}, w);
-}
-
-export fn replFsList() void {
-    if (!ready and !replInit()) return;
-    output.clearRetainingCapacity();
-    const entries = vfs.interface.list(gpa) catch return;
-    defer repl.module.Fs.freeList(gpa, entries);
-    const w = &output.writer;
-    w.writeByte('[') catch return;
-    for (entries, 0..) |entry, i| {
-        if (i != 0) w.writeByte(',') catch return;
-        std.json.Stringify.value(.{ .path = entry.path, .kind = @tagName(entry.kind) }, .{}, w) catch return;
-    }
-    w.writeByte(']') catch return;
-}
-
-export fn replFsRead(ptr: [*]u8, len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(ptr[0..len]);
-    output.clearRetainingCapacity();
-    if (vfs.get(ptr[0..len])) |bytes| output.writer.writeAll(bytes) catch {};
-}
-
-export fn replFsWrite(path: [*]u8, path_len: usize, data: [*]u8, data_len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(path[0..path_len]);
-    defer gpa.free(data[0..data_len]);
-    vfs.interface.write(path[0..path_len], data[0..data_len]) catch {};
-}
-
-export fn replFsMkdir(ptr: [*]u8, len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(ptr[0..len]);
-    vfs.interface.mkdir(ptr[0..len]) catch {};
-}
-
-export fn replFsDelete(ptr: [*]u8, len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(ptr[0..len]);
-    vfs.interface.remove(ptr[0..len]) catch {};
-}
-
-export fn replFsRename(old: [*]u8, old_len: usize, new: [*]u8, new_len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(old[0..old_len]);
-    defer gpa.free(new[0..new_len]);
-    vfs.interface.rename(old[0..old_len], new[0..new_len]) catch {};
-}
-
-export fn replRun(ptr: [*]u8, len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(ptr[0..len]);
-    output.clearRetainingCapacity();
-    runFile(ptr[0..len]) catch |err| {
-        output.writer.print("internal error: {s}\n", .{@errorName(err)}) catch {};
-    };
-}
-
-fn runFile(path: []const u8) !void {
-    const w = &output.writer;
-    var run_pool = try InternPool.init(gpa);
-    defer run_pool.deinit();
-    const root_namespace = try run_pool.createNamespace(gpa, .{});
-    var run_session = Session.init(gpa, &run_pool, root_namespace);
-    run_session.module_source = &project.interface;
-    run_session.runtime.io = session.runtime.io;
-    defer run_session.deinit();
-
-    const shim = try InputShape.startMain(gpa, path);
-    defer gpa.free(shim);
-
-    const value = (try eval.report(&run_session, shim, w)) orelse return;
-    if (value.index == .void_value) return;
-    try render_value.render(value, run_session.intern_pool, &run_session, w);
-    try w.writeByte('\n');
-}
-
-// The interpreter asserts an input fits `max_input_bytes`; reject an over-long line
-// at this untrusted boundary so a large paste is a message, not a module-killing trap.
-fn overLength(input: []const u8) bool {
-    return input.len > InputShape.max_input_bytes;
-}
-
-fn dispatch(input: []const u8) !void {
-    const w = &output.writer;
-    const trimmed = std.mem.trim(u8, input, " \t\r\n");
-    if (trimmed.len == 0) return;
-    if (overLength(trimmed)) return w.print("input too long: {d} bytes (max {d})\n", .{ trimmed.len, InputShape.max_input_bytes });
-    if (trimmed[0] != ':') return evaluate(trimmed, w);
-    try Commands.dispatch(&session, trimmed[1..], w);
-}
-
-fn evaluate(input: []const u8, w: *std.Io.Writer) !void {
-    if (try eval.report(&session, input, w)) |value| {
-        try render_value.render(value, session.intern_pool, &session, w);
-        try w.writeByte('\n');
-    }
-}
-
-/// Evaluate `input` for the explorer: the value and its type, computed in
-/// a throwaway session so a trailing expression resolves the declarations
-/// before it (eval.run injects them) without persisting anything into the
-/// live REPL session -- the explorer re-runs this on every keystroke.
-export fn replPreview(ptr: [*]u8, len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(ptr[0..len]);
-    output.clearRetainingCapacity();
-    preview(ptr[0..len]) catch |err| {
-        output.writer.print("internal error: {s}\n", .{@errorName(err)}) catch {};
-    };
-}
-
-fn preview(input: []const u8) !void {
-    const w = &output.writer;
-    const trimmed = std.mem.trim(u8, input, " \t\r\n");
-    if (trimmed.len == 0) return;
-    if (overLength(trimmed)) return w.print("input too long: {d} bytes (max {d})\n", .{ trimmed.len, InputShape.max_input_bytes });
-
-    var preview_pool = try InternPool.init(gpa);
-    defer preview_pool.deinit();
-    const root_namespace = try preview_pool.createNamespace(gpa, .{});
-    var preview_session = Session.init(gpa, &preview_pool, root_namespace);
-    preview_session.module_source = &module_source.interface;
-    // Reuse the live session's host Io (its stderr routes to `output`, this session's `w`), so a
-    // previewed `std.debug.print` behaves as in the real session, on the intrinsic Io path.
-    preview_session.runtime.io = session.runtime.io;
-    defer preview_session.deinit();
-
-    // Bind the declarations first so the trailing expression resolves them; a lone
-    // segment (pure expression or pure declarations) runs as-is.
-    var expr = trimmed;
-    if (try InputShape.splitTrailingExpr(gpa, trimmed)) |split| {
-        _ = eval.run(&preview_session, split.decls, w) catch |err| switch (err) {
-            error.ParseError, error.ZirError, error.AnalysisFail => return,
-            else => |e| return e,
+        entry.* = .{
+            .name = theme.name,
+            .accent = theme.primary.color.rgb,
+            .palette = theme.palette,
         };
-        expr = split.expr;
+    }
+    std.json.Stringify.value(entries[0..], .{}, &writer) catch {};
+}
+
+/// Compiles the environment's file at the path in the first `len` input bytes, relative to
+/// `/cache/project`, to a runnable wasm at `/lib/out.wasm`; its `@import`s resolve among the
+/// environment's files. Returns false on a compile error, leaving the diagnostics in the result
+/// buffer.
+export fn replRun(len: usize) bool {
+    result_len = 0;
+    const active = session orelse return false;
+
+    var writer = std.Io.Writer.fixed(&result_buffer);
+    defer result_len = writer.end;
+    const path = inputTrimmed(len, &writer) orelse return false;
+    const deep = projectNestsTooDeeply(active, &writer) catch |err| {
+        writer.print("internal error: {t}\n", .{err}) catch {};
+        return false;
+    };
+    if (deep) return false;
+
+    repl.codegen.compileFile(
+        gpa,
+        &active.env,
+        zig_lib,
+        cache_dir,
+        .{ .cpu_arch = .wasm32, .os_tag = .wasi },
+        .Exe,
+        project_dir,
+        path,
+        // ? A WASI path is relative to a directory descriptor, and the current directory is the
+        // first preopen, `/lib` (see `std.Io.Dir.cwd`). The output sits outside the cache dir,
+        // beside `/lib/std`, which is all the compiler reads from `/lib`.
+        "out.wasm",
+        &writer,
+    ) catch return false;
+    return true;
+}
+
+/// Compiles the input for x86_64 as the explorer's outline lays it out (see
+/// `repl.explore.prepare`), so its ZIR has the outline's indices, and writes each function's AIR,
+/// MIR and assembly to the result buffer as JSON with spans in the input (see `repl.lowering`). A
+/// lone expression lowers to an empty list. Returns false on a compile error, or a lowering larger
+/// than the result buffer, with the reason in the buffer.
+export fn replLower(len: usize) bool {
+    result_len = 0;
+    const active = session orelse return false;
+
+    var writer = std.Io.Writer.fixed(&result_buffer);
+    defer result_len = writer.end;
+    const input = inputTrimmed(len, &writer) orelse return false;
+    const deep = repl.InputShape.exceedsNestingDepth(gpa, input) catch |err| {
+        writer.print("internal error: {t}\n", .{err}) catch {};
+        return false;
+    };
+    if (deep) {
+        writer.print("input nests too deeply (max depth {d})\n", .{nesting_depth_max}) catch {};
+        return false;
+    }
+    const found = declarations(input) catch |err| {
+        writer.print("internal error: {t}\n", .{err}) catch {};
+        return false;
+    };
+    var lowering: repl.lowering.Lowering = .init(gpa);
+    defer lowering.deinit();
+    if (found != null) {
+        var prepared = repl.explore.prepare(gpa, input) catch |err| {
+            writer.print("internal error: {t}\n", .{err}) catch {};
+            return false;
+        };
+        defer prepared.deinit(gpa);
+        repl.lowering.active = &lowering;
+        defer repl.lowering.active = null;
+        repl.codegen.compile(
+            gpa,
+            &active.env,
+            zig_lib,
+            cache_dir,
+            .{ .cpu_arch = .x86_64, .os_tag = .linux },
+            .Obj,
+            prepared.src,
+            "out.o",
+            &writer,
+        ) catch return false;
+        lowering.translate(prepared.view());
     }
 
-    const outcome = eval.run(&preview_session, expr, w) catch |err| switch (err) {
-        error.ParseError, error.ZirError, error.AnalysisFail => return,
-        else => |e| return e,
+    writer.end = 0;
+    lowering.writeJson(&writer) catch {
+        writer.end = 0;
+        const message = "the lowering is too large to show (max {d} bytes)\n";
+        writer.print(message, .{result_bytes_max}) catch {};
+        return false;
     };
-    const value = outcome.value orelse {
-        if (outcome.shape == .expression) try w.writeAll("(no value)\n");
-        return;
-    };
-    try w.writeAll("=> ");
-    try render_value.render(value, preview_session.intern_pool, &preview_session, w);
-    try w.writeAll("   type: ");
-    try Type.print(value.typeOf(preview_session.intern_pool), preview_session.intern_pool, w);
-    try w.writeByte('\n');
+    return true;
 }
 
-/// Emit the source-mapped lowering of `input` as JSON for the explorer:
-/// `{ source, ast, zir }`, each AST node / ZIR instruction carrying the
-/// user-text byte range it came from. Runs in a throwaway session;
-/// declarations and a trailing expression are outlined together (see `outline.writeJson`).
-export fn replOutline(ptr: [*]u8, len: usize) void {
-    if (!ready and !replInit()) return;
-    defer gpa.free(ptr[0..len]);
-    output.clearRetainingCapacity();
-    buildOutline(ptr[0..len]) catch |err| {
-        // Drop any partial outline so the error object is the whole result, not
-        // a second object concatenated onto a truncated one.
-        output.clearRetainingCapacity();
-        outline.emitEmpty(&output.writer, @errorName(err)) catch {};
-    };
+/// Whether a `.zig` file of the environment nests deeper than the compiler follows on the engine's
+/// stack (see `repl.InputShape.max_nesting_depth`); the first such file is named in `writer`.
+fn projectNestsTooDeeply(active: *Session, writer: *std.Io.Writer) !bool {
+    const io = active.io;
+    const cache = active.dirs.global_cache.handle;
+    var project = try cache.openDir(io, project_dir, .{ .iterate = true });
+    defer project.close(io);
+    var walker = try project.walk(gpa);
+    defer walker.deinit(io);
+
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".zig")) continue;
+        const source = try project.readFileAlloc(io, entry.path, gpa, source_bytes_max);
+        defer gpa.free(source);
+        if (!try repl.InputShape.exceedsNestingDepth(gpa, source)) continue;
+
+        const message = "{s} nests too deeply (max depth {d})\n";
+        try writer.print(message, .{ entry.path, nesting_depth_max });
+        return true;
+    }
+    return false;
 }
 
-fn buildOutline(input: []const u8) !void {
-    const w = &output.writer;
-    const trimmed = std.mem.trim(u8, input, " \t\r\n");
-    if (trimmed.len == 0) return outline.emitEmpty(w, null);
-    if (overLength(trimmed)) return outline.emitEmpty(w, "input too long");
-
-    var preview_pool = try InternPool.init(gpa);
-    defer preview_pool.deinit();
-    const root_namespace = try preview_pool.createNamespace(gpa, .{});
-    var preview_session = Session.init(gpa, &preview_pool, root_namespace);
-    preview_session.module_source = &module_source.interface;
-    defer preview_session.deinit();
-
-    try outline.writeJson(&preview_session, trimmed, w);
+/// The declarations in `input`, or null when it is a lone expression.
+fn declarations(input: []const u8) !?[]const u8 {
+    const InputShape = repl.InputShape;
+    if (try InputShape.splitTrailingExpr(gpa, input)) |split| return split.decls;
+    return switch (try InputShape.shapeOf(gpa, input)) {
+        .declaration => input,
+        .expression => null,
+    };
 }
