@@ -16,6 +16,53 @@ test "compliance: diagnostics match the compiler's wording" {
     try compliance.expectDiagnostic(a, &.{"var @\"\\m\";"}, "invalid escape character");
 }
 
+test "compliance: comments read as they do in a source file" {
+    try compliance.check(a, &.{
+        .{ .src = &.{ "/// The answer, less one.\nconst x = 41;", "x + 1" }, .want = compliance.want(@as(comptime_int, 42)) },
+        .{ .src = &.{ "const y = 2; // two", "y" }, .want = compliance.want(@as(comptime_int, 2)) },
+        .{ .src = &.{ "// a note", "3" }, .want = compliance.want(@as(comptime_int, 3)) },
+    });
+    try compliance.expectDiagnostic(a, &.{"///"}, "unattached documentation comment");
+}
+
+test "compliance: a pasted run of documented declarations declares each of them" {
+    const pasted =
+        \\/// Uniquely identifies a section index across all objects. Each Object has a section_start field.
+        \\/// By subtracting that value from this one, the Object section index is obtained.
+        \\const SectionIndex = enum(u32) {
+        \\    _,
+        \\};
+        \\
+        \\/// Index into object_functions
+        \\pub const ObjectFunctionIndex = enum(u32) {
+        \\    _,
+        \\
+        \\    pub fn toOptional(i: ObjectFunctionIndex) OptionalObjectFunctionIndex {
+        \\        const result: OptionalObjectFunctionIndex = @enumFromInt(@intFromEnum(i));
+        \\        assert(result != .none);
+        \\        return result;
+        \\    }
+        \\};
+        \\
+        \\/// Index into object_functions, or null.
+        \\pub const OptionalObjectFunctionIndex = enum(u32) {
+        \\    none = std.math.maxInt(u32),
+        \\    _,
+        \\
+        \\    pub fn unwrap(i: OptionalObjectFunctionIndex) ?ObjectFunctionIndex {
+        \\        if (i == .none) return null;
+        \\        return @enumFromInt(@intFromEnum(i));
+        \\    }
+        \\};
+    ;
+    const imports = .{ "const std = @import(\"std\");", "const assert = std.debug.assert;", pasted };
+    try compliance.check(a, &.{
+        .{ .src = &(imports ++ .{"@intFromEnum(ObjectFunctionIndex.toOptional(@enumFromInt(3)).unwrap().?)"}), .want = compliance.want(@as(u32, 3)) },
+        .{ .src = &(imports ++ .{"OptionalObjectFunctionIndex.none.unwrap() == null"}), .want = compliance.want(true) },
+        .{ .src = &(imports ++ .{"@sizeOf(SectionIndex)"}), .want = compliance.want(@as(comptime_int, 4)) },
+    });
+}
+
 test "compliance: comptime evaluation takes the compiler's branch quota and @setEvalBranchQuota" {
     const loop = "blk: { var i: u32 = 0; while (i < 2000) : (i += 1) {} break :blk i; }";
     try compliance.expectDiagnostic(a, &.{loop}, "evaluation exceeded 1000 backwards branches");

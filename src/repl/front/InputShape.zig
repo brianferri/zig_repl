@@ -101,8 +101,17 @@ fn classify(input: [:0]const u8) Shape {
     assert(input.len > 0);
     assert(input.len <= max_input_bytes);
 
+    // ? A doc comment leads the declaration it documents, so the shape comes from the first token
+    // after the doc comments. A plain comment isn't a token, so input of comments alone reaches
+    // `eof` and is a declaration, as it is in a source file.
     var tokenizer = std.zig.Tokenizer.init(input);
-    const first = tokenizer.next();
+    const first = first: while (true) {
+        const token = tokenizer.next();
+        switch (token.tag) {
+            .doc_comment, .container_doc_comment => {},
+            else => break :first token,
+        }
+    };
     return switch (first.tag) {
         .keyword_fn => switch (tokenizer.next().tag) {
             .l_paren => .expression,
@@ -123,6 +132,7 @@ fn classify(input: [:0]const u8) Shape {
         .keyword_noinline,
         .keyword_export,
         .keyword_threadlocal,
+        .eof,
         => .declaration,
         else => .expression,
     };
@@ -336,6 +346,16 @@ test "exceedsNestingDepth: brackets, operator chains and unary runs count as nes
     const statements: [count][11]u8 = @splat("_ = 1 + 1; ".*);
     try expect(!try exceedsNestingDepth(gpa, std.mem.asBytes(&statements)));
     try expect(!try exceedsNestingDepth(gpa, "const s = \"((((((((\"; s"));
+}
+
+test "shapeOf: comments take the shape of what follows them, and comments alone declare" {
+    const gpa = std.testing.allocator;
+    try std.testing.expectEqual(.declaration, try shapeOf(gpa, "/// doc\nconst x = 1;"));
+    try std.testing.expectEqual(.declaration, try shapeOf(gpa, "///"));
+    try std.testing.expectEqual(.declaration, try shapeOf(gpa, "//! doc"));
+    try std.testing.expectEqual(.declaration, try shapeOf(gpa, "// note"));
+    try std.testing.expectEqual(.expression, try shapeOf(gpa, "// note\n1 + 1"));
+    try std.testing.expect(try splitTrailingExpr(gpa, "const x = 1; // note") == null);
 }
 
 test "splitTrailingExpr: a brace inside an expression is not a split point" {

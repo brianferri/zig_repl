@@ -312,21 +312,26 @@ fn reject(self: *Session, mark: usize, diag: *std.Io.Writer) !Value {
 
 /// Adds a declaration (`const`/`var`/`fn`/...) to the session; it binds a name for later lines
 /// but yields no value. A statement terminator is supplied when the line needs one: a `const`/`var`
-/// binding ends in `;`, while a `fn`/`test`/`comptime` body ends in `}`, so the parser decides.
+/// binding ends in `;`, while a `fn`/`test`/`comptime` body ends in `}`, so the parser decides. A
+/// line that parses neither way goes in as written, so the compiler's error describes it.
 pub fn declare(self: *Session, source: []const u8, diag: *std.Io.Writer) !void {
     assert(source.len > 0);
     try self.ensureLineFree(diag);
 
     const trimmed = std.mem.trimEnd(u8, source, " \t\r\n");
     assert(trimmed.len > 0);
-    const terminator: []const u8 = if (try self.parsesAsDeclaration(trimmed)) "\n" else ";\n";
-    const decl = try std.fmt.allocPrint(self.gpa, "{s}{s}", .{ trimmed, terminator });
-    defer self.gpa.free(decl);
+    const with_semicolon = try std.fmt.allocPrint(self.gpa, "{s};", .{trimmed});
+    defer self.gpa.free(with_semicolon);
+    const needs_semicolon = !try self.parsesAsDeclaration(trimmed) and
+        try self.parsesAsDeclaration(with_semicolon);
+    const decl = if (needs_semicolon) with_semicolon else trimmed;
+    const line = try std.fmt.allocPrint(self.gpa, "{s}\n", .{decl});
+    defer self.gpa.free(line);
 
-    try self.append(decl, diag);
+    try self.append(line, diag);
 }
 
-/// Whether `source` parses as a complete top-level declaration on its own. A binding missing its
+/// Whether `source` parses as complete top-level declarations on its own. A binding missing its
 /// `;` fails to parse, which is how `declare` learns to supply one.
 fn parsesAsDeclaration(self: *Session, source: []const u8) !bool {
     const sentinel = try self.gpa.allocSentinel(u8, source.len, 0);
