@@ -71,7 +71,7 @@ pub fn init(
     const protocols = try buildActive(gpa, &known_protocols, negotiation.bytes);
     errdefer gpa.free(protocols);
 
-    // Protocols keep transient state in file-scope singletons; clear the paste
+    // ? Protocols keep transient state in file-scope singletons; clear the paste
     // accumulator so this terminal can't inherit a prior one's mid-paste state.
     BracketedPaste.instance = .{};
 
@@ -109,14 +109,14 @@ fn vtableReadEvent(d: *Device) anyerror!?Event.Event {
 
 pub fn deinit(term: *Terminal) void {
 
-    // Reverse priority: a protocol's teardown must undo its setup before the
+    // ? Reverse priority: a protocol's teardown must undo its setup before the
     // lower-priority protocols' run.
     var i: u32 = @intCast(term.protocols.len);
     while (i > 0) {
         i -= 1;
         const p = term.protocols[i];
         if (p.teardown_sequence.len == 0) continue;
-        // No caller to propagate to, and a panic would strand the terminal in
+        // ? No caller to propagate to, and a panic would strand the terminal in
         // raw mode; swallow so the remaining tear-downs still run.
         term.writer.writeAll(p.teardown_sequence) catch {};
     }
@@ -131,7 +131,7 @@ pub fn deinit(term: *Terminal) void {
 pub fn readEvent(term: *Terminal) !?Event.Event {
     while (true) {
         if (try term.parsePending()) |event| return event;
-        // A full buffer that parses to nothing is malformed wire input; drop it
+        // ? A full buffer that parses to nothing is malformed wire input; drop it
         // all and re-prompt to keep the editor alive.
         if (term.read_buffer_len >= read_buffer_bytes) {
             term.read_buffer_len = 0;
@@ -145,7 +145,7 @@ pub fn readEvent(term: *Terminal) !?Event.Event {
 
 /// `null` when the buffer holds no complete sequence; the caller reads more.
 fn parsePending(term: *Terminal) !?Event.Event {
-    // Each pass consumes >0 bytes from a finite buffer, so the loop is bounded.
+    // ? Each pass consumes >0 bytes from a finite buffer, so the loop is bounded.
     while (true) {
         if (term.read_buffer_len == 0) return null;
         const result = Parser.parse(term.read_buffer[0..term.read_buffer_len]);
@@ -162,8 +162,8 @@ fn parsePending(term: *Terminal) !?Event.Event {
         for (term.protocols) |p| {
             switch (Protocol.tryInterpret(p, result.token.?)) {
                 .not_mine => continue,
-                // A stateful protocol claimed it mid-accumulation with no event
-                // yet; pull the next token without offering it to others.
+                // ? A stateful protocol claimed it mid-accumulation, before it has an event; the
+                // next token is pulled and kept from the other protocols.
                 .consumed => break,
                 .event => |event| return event,
             }
