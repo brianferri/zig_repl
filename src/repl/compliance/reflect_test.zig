@@ -371,7 +371,7 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{"@hasField(@Vector(4, i32), \"x\")"},
-            .reject = true,
+            .want = compliance.want(@hasField(@Vector(4, i32), "x")),
         },
         .{
             .src = &.{"@hasField(void, \"x\")"},
