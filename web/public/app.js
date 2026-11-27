@@ -1,56 +1,111 @@
+// The browser frontend over the real Zig compiler compiled to wasm (see `wasm.js`): the repl tab
+// evaluates lines in a persistent session through the shared line editor, the explorer shows each
+// stage a snippet compiles through (see `explorer.js`), and the environment tab edits a tree of
+// files it compiles and runs.
+
 import { loadRepl } from "./wasm.js";
+import { element } from "./dom.js";
+import { startExplorer } from "./explorer.js";
 
-/** @typedef {import("./wasm.js").AstNode} AstNode */
-/** @typedef {import("./wasm.js").ZirNode} ZirNode */
+/** @typedef {import("./wasm.js").FsEntry} FsEntry */
 
-const replOutput = /** @type {HTMLElement} */ (document.getElementById("repl-output"));
-const replInput = /** @type {HTMLTextAreaElement} */ (document.getElementById("repl-input"));
+const replOutput = element("repl-output", HTMLElement);
+const replInput = element("repl-input", HTMLTextAreaElement);
 
-const editor = /** @type {HTMLTextAreaElement} */ (document.getElementById("editor"));
-const outResult = /** @type {HTMLElement} */ (document.getElementById("out-result"));
-const outAst = /** @type {HTMLElement} */ (document.getElementById("out-ast"));
-const outZir = /** @type {HTMLElement} */ (document.getElementById("out-zir"));
+const compilerStop = element("compiler-stop", HTMLButtonElement);
 
-// One wasm instance backs both tabs: the REPL persists its session
-// (replEval); the explorer uses throwaway sessions (replPreview / replOutline)
-// so exploring never disturbs REPL state.
-const {
-    evalLine,
-    preview,
-    outline,
-    feed,
-    inputState,
-    takeSubmitted,
-    themes,
-    fs,
-    run
-} = await loadRepl({
-    replClearOutput() {
+replInput.disabled = true;
+replOutput.textContent = "loading the standard library and compiler...\n";
+
+/**
+ * Registers the service worker, which makes the page cross-origin isolated and routes requests
+ * under `./serve/` to a running program (see `service-worker.js`). A page loaded before the
+ * worker controlled it lacks the isolation headers, so it reloads once; a session flag keeps a
+ * browser that won't isolate the page from reloading forever.
+ * @returns {Promise<void>}
+ */
+async function isolate() {
+    if (!("serviceWorker" in navigator)) return;
+    const reloadFlag = "zig_repl_isolating";
+    try {
+        await navigator.serviceWorker.register("./service-worker.js");
+        await navigator.serviceWorker.ready;
+        if (crossOriginIsolated || sessionStorage.getItem(reloadFlag) !== null) {
+            sessionStorage.removeItem(reloadFlag);
+            return;
+        }
+        sessionStorage.setItem(reloadFlag, "1");
+        location.reload();
+        // ? The reload replaces this page; nothing after it should run.
+        await new Promise(() => {});
+    } catch (error) {
+        console.warn(`serving is unavailable: ${String(error)}`);
+    }
+}
+await isolate();
+
+/**
+ * Shows the compiler's Stop button once the compiler has been busy for a moment, and hides it
+ * when the compiler is idle again; a quick answer never flashes it.
+ * @type {number | undefined}
+ */
+let busyTimer;
+
+// One compiler backs every tab: the repl persists its session (replEval); the explorer
+// previews in a session of its own, reset per snippet, so exploring leaves the repl unchanged.
+const binding = await loadRepl({
+    onClear() {
         replOutput.textContent = "";
     },
+    onRestart(reason) {
+        appendOutput(`[${reason}; the session is empty]\n`);
+    },
+    onBusy(busy) {
+        clearTimeout(busyTimer);
+        if (busy) busyTimer = setTimeout(() => (compilerStop.hidden = false), 300);
+        else compilerStop.hidden = true;
+    },
+}).catch((/** @type {unknown} */ error) => {
+    replOutput.textContent = `failed to start: ${String(error)}\n`;
+    throw error;
 });
+const { evalLine, feed, inputState, takeSubmitted } = binding;
+const { themes, fs, run } = binding;
+compilerStop.addEventListener("click", () => void binding.stop());
+
+// The service worker asks each open page to serve a request under `./serve/`, with a port to
+// answer on; a page without a running program declines at once.
+navigator.serviceWorker?.addEventListener("message", (event) => {
+    if (event.data?.type !== "http-request") return;
+    const [port] = event.ports;
+    if (!binding.programRunning()) {
+        port.postMessage({ serving: false });
+        return;
+    }
+    const { method, target, headers, body } = event.data;
+    void binding.serve({ method, target, headers, body }).then((response) => {
+        port.postMessage({ serving: true, response }, [response.body.buffer]);
+    });
+});
+// ? A page receives its service worker's messages only once it starts the queue; a listener
+// added with `addEventListener` doesn't start it.
+navigator.serviceWorker?.startMessages();
+
+/** The address requests reach a running program at. */
+const SERVE_URL = new URL("./serve/", location.href).href;
 
 // Expose the interpreter binding for the console and the test harness.
-window.repl = {
-    evalLine,
-    preview,
-    outline,
-    feed,
-    inputState,
-    takeSubmitted,
-    themes,
-    fs,
-    run
-};
+window.repl = binding;
 
 // Palette role names map 1:1 to the `--<role>` variables in style.css;
 // `--accent-dim` is a darkened accent for hover/active states.
-const themeSelect = /** @type {HTMLSelectElement} */ (document.getElementById("theme-select"));
+const themeSelect = element("theme-select", HTMLSelectElement);
 const themeList = themes();
 
-/** @param {{ r: number, g: number, b: number }} rgb @param {number} scale @returns {string} */
+/** @param {import("./wasm.js").Rgb} rgb @param {number} scale @returns {string} */
 function rgbCss(rgb, scale) {
-    return `rgb(${Math.round(rgb.r * scale)} ${Math.round(rgb.g * scale)} ${Math.round(rgb.b * scale)})`;
+    const [red, green, blue] = [rgb.r, rgb.g, rgb.b].map((channel) => Math.round(channel * scale));
+    return `rgb(${red} ${green} ${blue})`;
 }
 
 /** @param {string} name */
@@ -58,15 +113,25 @@ function applyTheme(name) {
     const theme = themeList.find((t) => t.name === name) ?? themeList[0];
     if (theme === undefined) return;
     const root = document.documentElement.style;
-    for (const [role, rgb] of Object.entries(theme.palette))
+    for (const [role, rgb] of Object.entries(theme.palette)) {
         root.setProperty(`--${role}`, rgbCss(rgb, 1));
+    }
     root.setProperty("--accent", rgbCss(theme.accent, 1));
     root.setProperty("--accent-dim", rgbCss(theme.accent, 0.85));
     themeSelect.value = theme.name;
     try {
         localStorage.setItem("zig_repl_theme", theme.name);
     } catch {
-        // Storage disabled (private mode): the choice holds for the session.
+        // ? Storage disabled (private mode): the choice holds for the session.
+    }
+}
+
+/** @returns {string} the theme chosen on an earlier visit, or "" when there is none. */
+function themeStored() {
+    try {
+        return localStorage.getItem("zig_repl_theme") ?? "";
+    } catch {
+        return "";
     }
 }
 
@@ -77,22 +142,29 @@ for (const theme of themeList) {
     themeSelect.appendChild(option);
 }
 themeSelect.addEventListener("change", () => applyTheme(themeSelect.value));
-applyTheme(localStorage.getItem("zig_repl_theme") ?? "");
+applyTheme(themeStored());
 
-const tabs = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("nav button"));
-tabs.forEach((btn) => {
-    btn.addEventListener("click", () => {
-        tabs.forEach((b) => b.classList.toggle("active", b === btn));
-        for (const view of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(".view"))) {
-            view.hidden = view.id !== btn.dataset.view;
+const tabs = document.querySelectorAll("nav button[data-view]");
+const views = document.querySelectorAll(".view");
+for (const tab of tabs) {
+    if (!(tab instanceof HTMLButtonElement)) continue;
+    tab.addEventListener("click", () => {
+        for (const other of tabs) other.classList.toggle("active", other === tab);
+        for (const view of views) {
+            if (view instanceof HTMLElement) view.hidden = view.id !== tab.dataset.view;
         }
-        (btn.dataset.view === "explorer-view" ? editor : replInput).focus();
+        if (tab.dataset.view === "explorer-view") {
+            // ? Lowering is a whole compile, so it runs only once the explorer is on screen.
+            explorer.show();
+        } else if (tab.dataset.view === "repl-view") {
+            replInput.focus();
+        }
     });
-});
+}
 
 /**
  * @param {HTMLElement} gutter
- * @param {(dx: number, dy: number) => void} onDrag cumulative move since the last step.
+ * @param {(dx: number, dy: number) => void} onDrag - cumulative move since the last step.
  */
 function draggable(gutter, onDrag) {
     gutter.addEventListener("pointerdown", (down) => {
@@ -101,41 +173,32 @@ function draggable(gutter, onDrag) {
         let px = down.clientX;
         let py = down.clientY;
         /** @param {PointerEvent} move */
-        const onMove = (move) => {
+        function onMove(move) {
             onDrag(move.clientX - px, move.clientY - py);
             px = move.clientX;
             py = move.clientY;
-        };
-        const onUp = () => {
+        }
+        function onUp() {
             gutter.removeEventListener("pointermove", onMove);
             gutter.removeEventListener("pointerup", onUp);
             gutter.removeEventListener("pointercancel", onUp);
-        };
+        }
         gutter.addEventListener("pointermove", onMove);
         gutter.addEventListener("pointerup", onUp);
-        // A cancelled gesture (touch interrupted, OS takeover) ends the drag
-        // too; without this the move listener would leak and keep resizing.
+        // ? A cancelled gesture (touch interrupted, OS takeover) ends the drag too, so the move
+        // listener can't leak and keep resizing.
         gutter.addEventListener("pointercancel", onUp);
     });
 }
 
 for (const gutter of document.querySelectorAll(".gutter-col")) {
-    const pane = /** @type {HTMLElement} */ (gutter.previousElementSibling);
-    const view = /** @type {HTMLElement} */ (gutter.closest(".view"));
-    draggable(/** @type {HTMLElement} */ (gutter), (dx) => {
+    const pane = gutter.previousElementSibling;
+    const view = gutter.closest(".view");
+    if (!(gutter instanceof HTMLElement) || !(pane instanceof HTMLElement)) continue;
+    if (!(view instanceof HTMLElement)) continue;
+    draggable(gutter, (dx) => {
         const width = Math.max(0, Math.min(pane.offsetWidth + dx, view.clientWidth - 320));
         pane.style.flex = `0 0 ${width}px`;
-    });
-}
-
-// Each section's labelled header drags the boundary above it, resizing the
-// preceding section (the first section has nothing above it, so it is skipped).
-for (const pane of document.querySelectorAll("#panels .pane")) {
-    const above = pane.previousElementSibling;
-    if (!(above instanceof HTMLElement)) continue;
-    const header = /** @type {HTMLElement} */ (pane.querySelector("h2"));
-    draggable(header, (_dx, dy) => {
-        above.style.flex = `0 0 ${Math.max(above.offsetHeight + dy, 40)}px`;
     });
 }
 
@@ -154,6 +217,7 @@ function appendOutput(text) {
     replOutput.scrollTop = replOutput.scrollHeight;
 }
 
+replOutput.textContent = "";
 appendOutput("zig_repl (wasm). try `1 + 2`, `const x = 40; x + 2`, `:help`, `:clear`.\n");
 
 function fitInput() {
@@ -165,6 +229,7 @@ function fitInput() {
 // cursor, and history. Keystrokes are translated to the terminal byte sequences
 // it parses and fed in; its state is mirrored back into the textarea.
 const encoder = new TextEncoder();
+/** @type {Record<string, string>} */
 const keySequences = {
     Enter: "\r",
     Backspace: "\x7f",
@@ -180,261 +245,80 @@ const keySequences = {
 
 /** @param {KeyboardEvent} event @returns {Uint8Array | null} */
 function keyToBytes(event) {
-    const seq = /** @type {Record<string, string>} */ (keySequences)[event.key];
-    if (seq !== undefined) return encoder.encode(seq);
+    const sequence = keySequences[event.key];
+    if (sequence !== undefined) return encoder.encode(sequence);
     if (event.ctrlKey && event.key.length === 1) {
-        const c = event.key.toLowerCase().charCodeAt(0);
-        if (c >= 97 && c <= 122) return Uint8Array.of(c - 96); // Ctrl+A..Z -> 0x01..0x1a
+        const code = event.key.toLowerCase().charCodeAt(0);
+        if (code >= 97 && code <= 122) return Uint8Array.of(code - 96); // Ctrl+A..Z -> 0x01..0x1a
     }
-    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) return encoder.encode(event.key);
-    return null;
+    if (event.key.length !== 1 || event.ctrlKey || event.metaKey) return null;
+    return encoder.encode(event.key);
 }
 
-function renderInput() {
-    const state = inputState();
+/** @param {import("./wasm.js").InputState} state */
+function renderInput(state) {
     replInput.value = state.buffer;
-    replInput.selectionStart = replInput.selectionEnd = state.cursor;
+    replInput.selectionStart = state.cursor;
+    replInput.selectionEnd = state.cursor;
     fitInput();
+}
+
+// ? Each key's bytes reach the line editor after the previous key's, and a submitted line is
+// evaluated before the next key is fed, so typing ahead of a slow line keeps its order.
+let inputQueue = Promise.resolve();
+
+/** @param {Uint8Array} bytes */
+function input(bytes) {
+    inputQueue = inputQueue.then(async () => {
+        renderInput(await feed(bytes));
+        const line = await takeSubmitted();
+        if (line === null || line.trim().length === 0) return;
+        appendEcho(`>>> ${line}\n`);
+        appendOutput(await evalLine(line));
+        renderInput(await inputState());
+    });
 }
 
 replInput.addEventListener("keydown", (event) => {
     const bytes = keyToBytes(event);
     if (bytes === null) return;
     event.preventDefault();
-    feed(bytes);
-    const line = takeSubmitted();
-    if (line !== null && line.trim().length !== 0) {
-        appendEcho(">>> " + line + "\n");
-        appendOutput(evalLine(line));
-    }
-    renderInput();
+    input(bytes);
 });
 
 replInput.addEventListener("paste", (event) => {
     event.preventDefault();
     const text = event.clipboardData?.getData("text") ?? "";
     if (text.length === 0) return;
-    feed(encoder.encode(text));
-    renderInput();
+    input(encoder.encode(text));
 });
 
-renderInput();
+replInput.disabled = false;
+renderInput(await inputState());
+replInput.focus();
 
-// Hover binds the three views by AST node identity: an ast node carries its
-// node id, a zir instruction carries the id it lowered from, and both map to
-// the source span the editor selects. Keying on one id is exact, where matching
-// by overlapping spans was a guess. `spans` maps each id to its source range.
+const explorer = startExplorer(binding);
 
-/** @type {Map<number, { lo: number, hi: number }>} */
-const spans = new Map();
 
-function clearHighlight() {
-    // Scope to nodes: a bare `.active` would also strip the nav tab's state.
-    for (const el of document.querySelectorAll(".node.active, .node.linked")) {
-        el.classList.remove("active", "linked");
-    }
-}
 
-/**
- * Highlight the ast and zir for `id`; `active` (the originating element, if any)
- * is marked active, the rest linked.
- * @param {number} id
- * @param {Element | null} active
- */
-function setHighlight(id, active) {
-    clearHighlight();
-    for (const el of document.querySelectorAll(`[data-id="${id}"], [data-node="${id}"]`)) {
-        el.classList.add(el === active ? "active" : "linked");
-    }
-}
 
-/**
- * Hovering a node: highlight the others and select the matching source.
- * @param {number} id
- * @param {Element} source
- */
-function highlight(id, source) {
-    setHighlight(id, source);
-    const span = spans.get(id);
-    // Selects the matching source in the editor. No focus change, so it doesn't
-    // disturb a selection elsewhere on the page.
-    if (span !== undefined) editor.setSelectionRange(span.lo, span.hi);
-}
-
-// Clicking in the editor highlights the deepest node whose source range holds
-// the caret -- the source -> ast/zir direction. The caret stays where clicked
-// (no selection change), so it composes with editing.
-function highlightCaret() {
-    const offset = editor.selectionStart;
-    let best = -1;
-    let width = Infinity;
-    for (const [id, span] of spans) {
-        if (span.lo <= offset && offset < span.hi && span.hi - span.lo < width) {
-            best = id;
-            width = span.hi - span.lo;
-        }
-    }
-    if (best < 0) clearHighlight();
-    else setHighlight(best, document.querySelector(`[data-id="${best}"]`));
-}
-editor.addEventListener("click", highlightCaret);
-
-/**
- * The ast panel is the syntax tree: each node shows its tag and the source
- * fragment it spans, with children nested beneath it.
- * @param {HTMLElement} container
- * @param {Array<AstNode>} nodes
- * @param {string} source
- */
-function renderAst(container, nodes, source) {
-    container.replaceChildren();
-    for (const node of nodes) container.appendChild(astNode(node, source));
-}
-
-/**
- * @param {AstNode} node
- * @param {string} source
- * @returns {HTMLElement}
- */
-function astNode(node, source) {
-    const el = document.createElement("div");
-    el.className = "tree-node";
-    const head = document.createElement("div");
-    head.className = "node";
-    head.dataset.id = String(node.id);
-    const tag = document.createElement("span");
-    tag.className = "tag";
-    tag.textContent = node.label;
-    const frag = document.createElement("code");
-    frag.className = "frag";
-    frag.textContent = source.slice(node.lo, node.hi);
-    head.append(tag, frag);
-    head.addEventListener("mouseenter", () => highlight(node.id, head));
-    head.addEventListener("mouseleave", clearHighlight);
-    el.appendChild(head);
-    if (node.children.length > 0) {
-        const kids = document.createElement("div");
-        kids.className = "tree-children";
-        for (const child of node.children) kids.appendChild(astNode(child, source));
-        el.appendChild(kids);
-    }
-    return el;
-}
-
-/**
- * The zir panel is the instruction tree: section headers nest their bodies,
- * and an instruction that resolved an ast node binds to it on hover.
- * @param {HTMLElement} container
- * @param {Array<ZirNode>} nodes
- */
-function renderZir(container, nodes) {
-    container.replaceChildren();
-    for (const node of nodes) container.appendChild(zirNode(node));
-}
-
-/**
- * @param {ZirNode} node
- * @returns {HTMLElement}
- */
-function zirNode(node) {
-    const el = document.createElement("div");
-    el.className = "tree-node";
-    const head = document.createElement("div");
-    head.className = "node";
-    const tag = document.createElement("span");
-    tag.className = "tag";
-    tag.textContent = node.label;
-    head.appendChild(tag);
-    if (node.detail !== undefined) {
-        const detail = document.createElement("code");
-        detail.className = "frag";
-        detail.textContent = node.detail;
-        head.appendChild(detail);
-    }
-    if (node.node !== undefined) {
-        const id = node.node;
-        head.dataset.node = String(id);
-        head.addEventListener("mouseenter", () => highlight(id, head));
-        head.addEventListener("mouseleave", clearHighlight);
-    }
-    el.appendChild(head);
-    if (node.children.length > 0) {
-        const kids = document.createElement("div");
-        kids.className = "tree-children";
-        for (const child of node.children) kids.appendChild(zirNode(child));
-        el.appendChild(kids);
-    }
-    return el;
-}
-
-/** @type {number | undefined} */
-let timer;
-editor.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(renderExplorer, 150);
-});
-
-/**
- * Record each ast node's source range, shifted by `base` so the offsets address
- * `editor.value`, the string `setSelectionRange` indexes.
- * @param {Array<AstNode>} nodes
- * @param {number} base
- */
-function indexSpans(nodes, base) {
-    for (const node of nodes) {
-        spans.set(node.id, { lo: node.lo + base, hi: node.hi + base });
-        indexSpans(node.children, base);
-    }
-}
-
-function renderExplorer() {
-    const value = editor.value;
-    const src = value.trim();
-    spans.clear();
-    if (src.length === 0) {
-        outResult.textContent = "—";
-        outAst.replaceChildren();
-        outZir.replaceChildren();
-        return;
-    }
-    const data = outline(src);
-    // The outline's `source` is the trimmed input; its offsets are relative to
-    // that. Locate it in the raw editor value so selections account for any
-    // leading whitespace the user typed.
-    const base = Math.max(value.lastIndexOf(data.source), 0);
-    indexSpans(data.ast, base);
-    renderAst(outAst, data.ast, data.source);
-    renderZir(outZir, data.zir);
-    outResult.textContent = preview(src).trim() || "(no value)";
-}
-
-// Seed the editor so the explorer is populated on load (kept in JS, not as
-// textarea markup, to leave the HTML cleanly indented). Mixes declarations, a
-// function, and a trailing expression to exercise the multi-segment outline.
-editor.value = `const x: u32 = 40;
-
-fn add(a: u32, b: u32) u32 {
-    return a + b;
-}
-
-const c = add(x, 2);
-
-c`;
-renderExplorer();
-
-// Environment tab: a file tree, editor, and runner over the virtual filesystem,
+// Environment tab: a file tree, editor, and runner over the environment's files,
 // mirrored to OPFS when the browser grants it.
-const envEditor = /** @type {HTMLTextAreaElement} */ (document.getElementById("env-editor"));
-const fileTree = /** @type {HTMLElement} */ (document.getElementById("file-tree"));
-const fileList = /** @type {HTMLElement} */ (document.getElementById("file-list"));
-const envOutput = /** @type {HTMLElement} */ (document.getElementById("env-output"));
-const envActive = /** @type {HTMLElement} */ (document.getElementById("env-active"));
-const contextMenu = /** @type {HTMLElement} */ (document.getElementById("context-menu"));
+const envEditor = element("env-editor", HTMLTextAreaElement);
+const fileTree = element("file-tree", HTMLElement);
+const fileList = element("file-list", HTMLElement);
+const envOutput = element("env-output", HTMLElement);
+const envActive = element("env-active", HTMLElement);
+const contextMenu = element("context-menu", HTMLElement);
 
 /** @type {string | null} */
 let activeFile = null;
 
-/** @param {number} x @param {number} y @param {Array<{ label: string, action: () => void }>} items */
+/**
+ * @param {number} x
+ * @param {number} y
+ * @param {Array<{ label: string, action: () => void }>} items
+ */
 function showMenu(x, y, items) {
     contextMenu.replaceChildren();
     for (const { label, action } of items) {
@@ -483,9 +367,14 @@ async function opfsDir() {
     }
 }
 
-// The parent directory handle of a `/`-separated path, and the basename within
-// it. Intermediate directories are created or navigated per `create`.
-/** @param {OpfsDir} dir @param {string} path @param {boolean} create @returns {Promise<{ parent: OpfsDir, name: string } | null>} */
+/**
+ * The parent directory handle of a `/`-separated path, and the basename within
+ * it. Intermediate directories are created or navigated per `create`.
+ * @param {OpfsDir} dir
+ * @param {string} path
+ * @param {boolean} create
+ * @returns {Promise<{ parent: OpfsDir, name: string } | null>}
+ */
 async function opfsParent(dir, path, create) {
     const parts = path.split("/");
     if (parts.some((segment) => segment.length === 0)) return null;
@@ -500,15 +389,25 @@ async function opfsParent(dir, path, create) {
     return { parent: node, name: parts[parts.length - 1] };
 }
 
-/** @param {OpfsDir} dir @param {string} prefix @param {Array<[string, FileSystemFileHandle]>} out @param {Array<string>} [dirsOut] */
-async function opfsWalk(dir, prefix, out, dirsOut) {
-    for await (const [name, handle] of dir.entries()) {
-        const path = prefix ? `${prefix}/${name}` : name;
-        if (handle.kind === "file") {
-            out.push([path, /** @type {FileSystemFileHandle} */ (handle)]);
-        } else {
-            if (dirsOut !== undefined) dirsOut.push(path);
-            await opfsWalk(/** @type {OpfsDir} */ (handle), path, out, dirsOut);
+/**
+ * Collects every file and directory below `dir`.
+ * @param {OpfsDir} dir
+ * @param {Array<[string, FileSystemFileHandle]>} files
+ * @param {Array<string>} dirs
+ */
+async function opfsWalk(dir, files, dirs) {
+    /** @type {Array<[OpfsDir, string]>} */
+    const pending = [[dir, ""]];
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+        const [handle, prefix] = next;
+        for await (const [name, child] of handle.entries()) {
+            const path = prefix ? `${prefix}/${name}` : name;
+            if (child instanceof FileSystemFileHandle) {
+                files.push([path, child]);
+            } else {
+                dirs.push(path);
+                pending.push([/** @type {OpfsDir} */ (child), path]);
+            }
         }
     }
 }
@@ -521,16 +420,21 @@ async function opfsMkdir(dir, path) {
     }
 }
 
-// Every path prefix that must survive reconciliation: each file's ancestors plus
-// the explicitly-created directories and their ancestors.
-/** @param {Set<string>} names @param {Array<string>} explicitDirs @returns {Set<string>} */
+/**
+ * Every path prefix that must survive reconciliation: each file's ancestors plus
+ * the explicitly-created directories and their ancestors.
+ * @param {Set<string>} names
+ * @param {Array<string>} explicitDirs
+ * @returns {Set<string>}
+ */
 function liveDirs(names, explicitDirs) {
+    /** @type {Set<string>} */
     const live = new Set();
     /** @param {string} path */
-    const ancestors = (path) => {
+    function ancestors(path) {
         const parts = path.split("/");
         for (let i = 1; i < parts.length; i += 1) live.add(parts.slice(0, i).join("/"));
-    };
+    }
     for (const name of names) ancestors(name);
     for (const name of explicitDirs) {
         live.add(name);
@@ -539,6 +443,10 @@ function liveDirs(names, explicitDirs) {
     return live;
 }
 
+/**
+ * Mirrors the environment's files to OPFS: writes every file and directory, then removes what
+ * OPFS holds beyond them.
+ */
 async function persist() {
     const dir = await opfsDir();
     if (dir === null) return;
@@ -558,7 +466,7 @@ async function persist() {
     const existing = [];
     /** @type {Array<string>} */
     const existingDirs = [];
-    await opfsWalk(dir, "", existing, existingDirs);
+    await opfsWalk(dir, existing, existingDirs);
     for (const [path] of existing) {
         if (names.has(path)) continue;
         const at = await opfsParent(dir, path, false);
@@ -568,7 +476,7 @@ async function persist() {
     for (const path of existingDirs) {
         if (live.has(path)) continue;
         const at = await opfsParent(dir, path, false);
-        if (at !== null) await at.parent.removeEntry(at.name, { recursive: true });
+        if (at !== null) await at.parent.removeEntry(at.name, { recursive: true }).catch(() => {});
     }
 }
 
@@ -588,7 +496,7 @@ function descend(root, segments) {
     return node;
 }
 
-/** @param {Array<import("./wasm.js").FsEntry>} entries @returns {TreeNode} */
+/** @param {Array<FsEntry>} entries @returns {TreeNode} */
 function buildTree(entries) {
     /** @type {TreeNode} */
     const root = { dirs: new Map(), files: [] };
@@ -603,54 +511,70 @@ function buildTree(entries) {
 /** @type {Set<string>} */
 const collapsed = new Set();
 
+/**
+ * @param {string} path
+ * @param {TreeNode} node
+ * @returns {HTMLElement} the tree item for the directory at `path`.
+ */
+function dirItem(path, node) {
+    const li = document.createElement("li");
+    li.className = "tree-dir";
+    const details = document.createElement("details");
+    details.open = !collapsed.has(path);
+    details.addEventListener("toggle", () => {
+        if (details.open) collapsed.delete(path);
+        else collapsed.add(path);
+    });
+    const summary = document.createElement("summary");
+    summary.className = "dir-name";
+    summary.textContent = path.split("/").pop() ?? path;
+    summary.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        showMenu(event.clientX, event.clientY, [
+            { label: "New File", action: () => newFile(`${path}/`) },
+            { label: "New Folder", action: () => newFolder(`${path}/`) },
+            { label: "Rename", action: () => renameDir(path) },
+            { label: "Delete", action: () => deleteDir(path) },
+        ]);
+    });
+    const sub = document.createElement("ul");
+    sub.className = "tree-sub";
+    renderTree(node, path, sub);
+    details.append(summary, sub);
+    li.appendChild(details);
+    return li;
+}
+
+/**
+ * @param {string} path
+ * @returns {HTMLElement} the tree item for the file at `path`.
+ */
+function fileItem(path) {
+    const li = document.createElement("li");
+    li.className = "tree-file";
+    li.classList.toggle("active", path === activeFile);
+    li.textContent = path.split("/").pop() ?? path;
+    li.addEventListener("click", () => selectFile(path));
+    li.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        showMenu(event.clientX, event.clientY, [
+            { label: "Rename", action: () => renameFile(path) },
+            { label: "Delete", action: () => deleteFile(path) },
+        ]);
+    });
+    return li;
+}
+
 /** @param {TreeNode} node @param {string} prefix @param {HTMLElement} container */
 function renderTree(node, prefix, container) {
     for (const name of [...node.dirs.keys()].sort()) {
-        const path = prefix ? `${prefix}/${name}` : name;
-        const li = document.createElement("li");
-        li.className = "tree-dir";
-        const details = document.createElement("details");
-        details.open = !collapsed.has(path);
-        details.addEventListener("toggle", () => {
-            if (details.open) collapsed.delete(path);
-            else collapsed.add(path);
-        });
-        const summary = document.createElement("summary");
-        summary.className = "dir-name";
-        summary.textContent = name;
-        summary.addEventListener("contextmenu", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            showMenu(event.clientX, event.clientY, [
-                { label: "New File", action: () => newFile(`${path}/`) },
-                { label: "New Folder", action: () => newFolder(`${path}/`) },
-                { label: "Rename", action: () => renameDir(path) },
-                { label: "Delete", action: () => deleteDir(path) },
-            ]);
-        });
-        const sub = document.createElement("ul");
-        sub.className = "tree-sub";
-        renderTree(/** @type {TreeNode} */ (node.dirs.get(name)), path, sub);
-        details.append(summary, sub);
-        li.appendChild(details);
-        container.appendChild(li);
+        const child = node.dirs.get(name);
+        if (child === undefined) continue;
+        container.appendChild(dirItem(prefix ? `${prefix}/${name}` : name, child));
     }
-    for (const path of [...node.files].sort()) {
-        const li = document.createElement("li");
-        li.className = "tree-file";
-        li.classList.toggle("active", path === activeFile);
-        li.textContent = /** @type {string} */ (path.split("/").pop());
-        li.addEventListener("click", () => selectFile(path));
-        li.addEventListener("contextmenu", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            showMenu(event.clientX, event.clientY, [
-                { label: "Rename", action: () => renameFile(path) },
-                { label: "Delete", action: () => deleteFile(path) },
-            ]);
-        });
-        container.appendChild(li);
-    }
+    for (const path of [...node.files].sort()) container.appendChild(fileItem(path));
 }
 
 function renderFileTree() {
@@ -690,11 +614,15 @@ function deleteFile(path) {
     void persist();
 }
 
-// A file path is one or more non-empty, `/`-separated segments -- no leading or
-// trailing slash, no empty segment (which would be a directory, not a file).
-/** @param {string} path @returns {boolean} */
+/**
+ * Whether `path` names a file: one or more `/`-separated components, none of them empty, `.` or
+ * `..`.
+ * @param {string} path
+ * @returns {boolean}
+ */
 function validPath(path) {
-    return path.length > 0 && !path.split("/").some((segment) => segment.length === 0);
+    const segments = path.split("/");
+    return segments.every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
 /** @param {string} prefix */
@@ -758,14 +686,55 @@ envEditor.addEventListener("input", () => {
     void persist();
 });
 
-/** @type {HTMLElement} */ (document.getElementById("file-new")).addEventListener("click", () => newFile(""));
+element("file-new", HTMLButtonElement).addEventListener("click", () => newFile(""));
 
-/** @type {HTMLElement} */ (document.getElementById("run-active")).addEventListener("click", () => {
-    if (activeFile !== null) envOutput.textContent = run(activeFile);
+/**
+ * Compiles and runs the environment's file at `path`, showing what it prints as it runs.
+ * @param {string} path
+ */
+async function runFile(path) {
+    envOutput.textContent = "compiling...";
+    let started = false;
+    const status = await run(path, {
+        onStart() {
+            envOutput.textContent = "";
+            runStop.disabled = false;
+            started = true;
+        },
+        onListen() {
+            appendRunOutput(`[requests this browser makes to ${SERVE_URL} reach this program]\n`);
+        },
+        onOutput: appendRunOutput,
+    });
+    runStop.disabled = true;
+    if (started) appendRunOutput(status);
+    else envOutput.textContent = status;
+}
+
+/**
+ * The most characters of a program's output the pane shows; older output scrolls out, so a
+ * program that prints for as long as it runs, such as a server's log, keeps the page's memory
+ * steady.
+ */
+const RUN_OUTPUT_CHARS_MAX = 1 << 20;
+
+/** @param {string} text */
+function appendRunOutput(text) {
+    const output = (envOutput.textContent ?? "") + text;
+    const overflow = output.length > RUN_OUTPUT_CHARS_MAX;
+    envOutput.textContent = overflow ? output.slice(-RUN_OUTPUT_CHARS_MAX) : output;
+    envOutput.scrollTop = envOutput.scrollHeight;
+}
+
+const runStop = element("run-stop", HTMLButtonElement);
+runStop.addEventListener("click", () => binding.stopProgram());
+
+element("run-active", HTMLButtonElement).addEventListener("click", () => {
+    if (activeFile !== null) void runFile(activeFile);
 });
 
-/** @type {HTMLElement} */ (document.getElementById("run-main")).addEventListener("click", () => {
-    envOutput.textContent = run("main.zig");
+element("run-main", HTMLButtonElement).addEventListener("click", () => {
+    void runFile("main.zig");
 });
 
 async function initEnvironment() {
@@ -775,14 +744,50 @@ async function initEnvironment() {
         const stored = [];
         /** @type {Array<string>} */
         const storedDirs = [];
-        await opfsWalk(dir, "", stored, storedDirs);
+        await opfsWalk(dir, stored, storedDirs);
         for (const [path, handle] of stored) fs.write(path, await (await handle.getFile()).text());
-        for (const d of storedDirs) {
-            if (!stored.some(([path]) => path.startsWith(`${d}/`))) fs.mkdir(d);
+        for (const storedDir of storedDirs) {
+            if (!stored.some(([path]) => path.startsWith(`${storedDir}/`))) fs.mkdir(storedDir);
         }
     }
     if (fs.list().length === 0) {
-        fs.write("main.zig", "pub fn main() void {\n    @import(\"std\").debug.print(\"Hello from the VFS!\\n\", .{});\n}\n");
+        fs.write("main.zig", [
+            "pub fn main() void {",
+            '    @import("std").debug.print("Hello, World!\\n", .{});',
+            "}",
+            "",
+        ].join("\n"));
+        fs.write("serve.zig", [
+            "//! Serves HTTP to this browser. Run it, then open the address the output prints",
+            "//! (this page's address followed by `serve/`) in a new tab of the same browser.",
+            "//! The page hands the program a listening socket on descriptor 6, since WASI",
+            "//! can't open one, and passes it each request the browser sends there.",
+            "",
+            'const std = @import("std");',
+            "",
+            "pub fn main(init: std.process.Init) !void {",
+            "    const io = init.io;",
+            "    var server: std.Io.net.Server = .{",
+            "        .socket = .{ .handle = 6, .address = .{ .ip4 = .unspecified(0) } },",
+            "        .options = {},",
+            "    };",
+            "    while (true) {",
+            "        const stream = try server.accept(io);",
+            "        defer stream.close(io);",
+            "",
+            "        var read_buffer: [4096]u8 = undefined;",
+            "        var write_buffer: [4096]u8 = undefined;",
+            "        var reader = stream.reader(io, &read_buffer);",
+            "        var writer = stream.writer(io, &write_buffer);",
+            "        var http: std.http.Server = .init(&reader.interface, &writer.interface);",
+            "",
+            "        var request = try http.receiveHead();",
+            '        std.debug.print("{t} {s}\\n", .{ request.head.method, request.head.target });',
+            '        try request.respond("Hello from Zig!\\n", .{});',
+            "    }",
+            "}",
+            "",
+        ].join("\n"));
     }
     const files = fs.list().filter((e) => e.kind === "file").map((e) => e.path);
     if (files.length > 0) selectFile(files[0]);
