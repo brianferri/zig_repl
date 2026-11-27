@@ -7,8 +7,8 @@ test "compliance: @offsetOf and @bitOffsetOf report field layout" {
     try compliance.check(a, &.{
         .{ .src = &.{"@offsetOf(extern struct { a: u8, b: u32 }, \"b\")"}, .want = compliance.want(@offsetOf(extern struct { a: u8, b: u32 }, "b")) },
         .{ .src = &.{"@offsetOf(struct { a: u8, b: u32 }, \"b\")"}, .want = compliance.want(@offsetOf(struct { a: u8, b: u32 }, "b")) },
-        .{ .src = &.{"@bitOffsetOf(packed struct { a: u4, b: u4 }, \"b\")"}, .want = compliance.want(@bitOffsetOf(packed struct { a: u4, b: u4 }, "b")) },
-        .{ .src = &.{"@bitOffsetOf(packed struct { a: u1, b: u3, c: u4 }, \"c\")"}, .want = compliance.want(@bitOffsetOf(packed struct { a: u1, b: u3, c: u4 }, "c")) },
+        .{ .src = &.{"@bitOffsetOf(bitpack struct { a: u4, b: u4 }, \"b\")"}, .want = compliance.want(@bitOffsetOf(bitpack struct { a: u4, b: u4 }, "b")) },
+        .{ .src = &.{"@bitOffsetOf(bitpack struct { a: u1, b: u3, c: u4 }, \"c\")"}, .want = compliance.want(@bitOffsetOf(bitpack struct { a: u1, b: u3, c: u4 }, "c")) },
         .{ .src = &.{"@bitOffsetOf(extern struct { a: u8, b: u32 }, \"b\")"}, .want = compliance.want(@bitOffsetOf(extern struct { a: u8, b: u32 }, "b")) },
     });
 }
@@ -22,7 +22,7 @@ test "compliance: anonymous struct (.{ .a = ... }) field access" {
                 break :blk p.a + p.b;
             }),
         },
-        // Anon struct fields are all comptime, so the type carries no runtime layout (size 0).
+        // ? Anon struct fields are all comptime, so the type's runtime layout is empty (size 0).
         .{ .src = &.{"@sizeOf(@TypeOf(.{ .a = 1, .b = 2 }))"}, .want = compliance.want(@sizeOf(@TypeOf(.{ .a = 1, .b = 2 }))) },
         .{
             .src = &.{"blk: { const p = .{ .x = @as(u8, 5), .y = true }; break :blk p.x; }"},
@@ -97,18 +97,11 @@ test "compliance: anonymous struct (.{ .a = ... }) field access" {
 }
 
 // A global holding `&anon.field` (a pointer to a comptime field) is rejected by the compiler ("global
-// variable contains reference to comptime var"). The comptime-only REPL has no runtime-escape notion, so
-// it reads the field -- a deliberate divergence, pinned with `.rendered`.
-test "divergence: global pointer to a comptime anon-struct field" {
+// variable contains reference to comptime var") once a line references it.
+test "compliance: a global pointer to a comptime anon-struct field is rejected" {
     try compliance.check(a, &.{
-        .{
-            .src = &.{ "const anon = .{ .m = 7, .n = 8 };", "const r = &anon.n;", "r.*" },
-            .rendered = "8",
-        },
-        .{
-            .src = &.{ "const anon = .{ .m = @as(u8, 7), .n = @as(u8, 8) };", "const r = &anon.n;", "r.*" },
-            .rendered = "8",
-        },
+        .{ .src = &.{ "const anon = .{ .m = 7, .n = 8 };", "const r = &anon.n;", "r.*" }, .reject = true },
+        .{ .src = &.{ "const anon = .{ .m = @as(u8, 7), .n = @as(u8, 8) };", "const r = &anon.n;", "r.*" }, .reject = true },
     });
 }
 
@@ -146,7 +139,8 @@ test "compliance: struct init and field access" {
                 break :blk r.a + 5;
             }),
         },
-        // When the init target is itself a field (a nested init), the stored default's base is not a comptime alloc.
+        // ? When the init target is itself a field (a nested init), the stored default's base
+        // isn't a comptime alloc.
         .{
             .src = &.{"blk: { const Inner = struct { x: u8, y: u8 = 9 }; const Outer = struct { inner: Inner, z: u8 = 3 }; const o: Outer = .{ .inner = .{ .x = 1 } }; break :blk o.inner.y + o.z; }"},
             .want = compliance.want(blk: {
@@ -160,15 +154,15 @@ test "compliance: struct init and field access" {
 }
 
 // A comptime field is never written through its (standalone) comptime-field pointer, so a mutable
-// variable's storage never holds it; the value is read from the type default, and a whole-value
-// materialization carries it -- the compiler guarantees a struct value is complete.
+// variable's storage never holds it: reading the field yields the type default, and the whole value
+// prints the field as `undefined`, as `@compileLog` prints it.
 test "compliance: a comptime struct field survives a mutable variable" {
     const S = "const S = struct { comptime x: u32 = 7, y: u32 = 0 };";
     try compliance.check(a, &.{
         .{ .src = &.{ S, "blk: { var s: S = .{ .y = 3 }; s.y = 5; break :blk s.x; }" }, .want = compliance.want(@as(u32, 7)) },
         .{ .src = &.{ S, "blk: { var s: S = .{ .y = 3 }; s.y = 5; break :blk s.x + s.y; }" }, .want = compliance.want(@as(u32, 12)) },
         .{ .src = &.{ S, "blk: { var s: S = .{ .y = 3 }; s.y = 5; const t = s; break :blk t.x; }" }, .want = compliance.want(@as(u32, 7)) },
-        .{ .src = &.{ S, "blk: { var s: S = .{ .y = 3 }; s.y = 5; break :blk s; }" }, .rendered = ".{ .x = 7, .y = 5 }" },
+        .{ .src = &.{ S, "blk: { var s: S = .{ .y = 3 }; s.y = 5; break :blk s; }" }, .rendered = ".{ .x = undefined, .y = 5 }" },
     });
 }
 
@@ -296,7 +290,8 @@ test "compliance: a struct value method binds the receiver (p.method())" {
                 break :blk p.addk(5);
             }),
         },
-        // A `self: *T` receiver calling a sibling method peels the pointer to the container (the iterator pattern).
+        // ? A `self: *T` receiver calling a sibling method peels the pointer to the container, as
+        // the iterator pattern does.
         .{
             .src = &.{"blk: { const P = struct { x: u8, fn peek(self: *@This()) u8 { return self.x; } fn next(self: *@This()) u8 { return self.peek(); } }; var p: P = .{ .x = 7 }; break :blk p.next(); }"},
             .want = compliance.want(blk: {
@@ -484,7 +479,8 @@ test "compliance: explicit-type struct init (T{ ... })" {
             .src = &.{"blk: { const Q = struct { a: u8 }; const q = Q{ .a = 300 }; break :blk q.a; }"},
             .reject = true,
         },
-        // The type position of `T{}` must be a type; a value there is rejected, not passed on to a layout query.
+        // ? The type position of `T{}` must be a type, and a value there is rejected before any
+        // layout query runs.
         .{
             .src = &.{"blk: { const x = 5; break :blk x{}; }"},
             .reject = true,
@@ -697,7 +693,8 @@ test "compliance: methods compose -- call each other and take struct args" {
             break :blk p.dot(q);
         }) },
     });
-    // A non-aggregate rejects init syntax; a named-field initializer is "struct", an empty one is "array".
+    // ? A non-aggregate rejects init syntax:
+    // a named-field initializer is "struct", and an empty one is "array".
     try compliance.expectDiagnostic(a, &.{"u32{ .a = 1 }"}, "type 'u32' does not support struct initialization syntax");
     try compliance.expectDiagnostic(a, &.{"@as(u32, .{})"}, "type 'u32' does not support array initialization syntax");
 }
