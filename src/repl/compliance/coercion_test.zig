@@ -57,18 +57,48 @@ test "compliance: a function return coerces to the declared return type" {
             }
         }).widen(7)) },
         .{ .src = &.{ "fn small() u8 { return 300; }", "small()" }, .reject = true },
-        .{ .src = &.{ "fn id(a: u32) i32 { return a; }", "id(7)" }, .reject = true, .ctx = .runtime_body },
-        .{ .src = &.{ "fn add(a: u32, b: u32) i32 { return a + b; }", "add(40, 2)" }, .reject = true, .ctx = .runtime_body },
+        .{ .src = &.{ "fn id(a: u32) i32 { return a; }", "id(7)" }, .want = compliance.want((struct {
+            fn id(x: u32) i32 {
+                return x;
+            }
+        }).id(7)) },
+        .{ .src = &.{ "fn add(a: u32, b: u32) i32 { return a + b; }", "add(40, 2)" }, .want = compliance.want((struct {
+            fn add(x: u32, y: u32) i32 {
+                return x + y;
+            }
+        }).add(40, 2)) },
     });
 }
 
-test "compliance: runtime-ness propagates through operations" {
+test "compliance: a comptime call's operations keep its arguments comptime-known" {
     try compliance.check(a, &.{
-        .{ .src = &.{ "fn f(x: u32) i32 { return x & 1; }", "f(7)" }, .reject = true, .ctx = .runtime_body },
-        .{ .src = &.{ "fn f(x: u32) i32 { return x << 1; }", "f(7)" }, .reject = true, .ctx = .runtime_body },
-        .{ .src = &.{ "fn f(x: i32) i16 { return -x; }", "f(7)" }, .reject = true, .ctx = .runtime_body },
-        .{ .src = &.{ "fn f(x: u8) i32 { return @as(u32, x); }", "f(7)" }, .reject = true, .ctx = .runtime_body },
-        .{ .src = &.{ "fn f(x: u32) i32 { return blk: { break :blk x; }; }", "f(7)" }, .reject = true, .ctx = .runtime_body },
+        .{ .src = &.{ "fn f(x: u32) i32 { return x & 1; }", "f(7)" }, .want = compliance.want((struct {
+            fn f(x: u32) i32 {
+                return x & 1;
+            }
+        }).f(7)) },
+        .{ .src = &.{ "fn f(x: u32) i32 { return x << 1; }", "f(7)" }, .want = compliance.want((struct {
+            fn f(x: u32) i32 {
+                return x << 1;
+            }
+        }).f(7)) },
+        .{ .src = &.{ "fn f(x: i32) i16 { return -x; }", "f(7)" }, .want = compliance.want((struct {
+            fn f(x: i32) i16 {
+                return -x;
+            }
+        }).f(7)) },
+        .{ .src = &.{ "fn f(x: u8) i32 { return @as(u32, x); }", "f(7)" }, .want = compliance.want((struct {
+            fn f(x: u8) i32 {
+                return @as(u32, x);
+            }
+        }).f(7)) },
+        .{ .src = &.{ "fn f(x: u32) i32 { return blk: { break :blk x; }; }", "f(7)" }, .want = compliance.want((struct {
+            fn f(x: u32) i32 {
+                return blk: {
+                    break :blk x;
+                };
+            }
+        }).f(7)) },
         .{ .src = &.{ "fn f(x: u8) u32 { return x & 1; }", "f(7)" }, .want = compliance.want((struct {
             fn f(x: u8) u32 {
                 return x & 1;
@@ -84,10 +114,18 @@ test "compliance: runtime-ness propagates through operations" {
     });
 }
 
-test "compliance: runtime float coercion is type-based" {
+test "compliance: a comptime call coerces a comptime-known number by value" {
     try compliance.check(a, &.{
-        .{ .src = &.{ "fn f(x: f64) f32 { return x; }", "f(1.5)" }, .reject = true, .ctx = .runtime_body },
-        .{ .src = &.{ "fn f(x: u32) f32 { return x; }", "f(5)" }, .reject = true, .ctx = .runtime_body },
+        .{ .src = &.{ "fn f(x: f64) f32 { return x; }", "f(1.5)" }, .want = compliance.want((struct {
+            fn f(x: f64) f32 {
+                return x;
+            }
+        }).f(1.5)) },
+        .{ .src = &.{ "fn f(x: u32) f32 { return x; }", "f(5)" }, .want = compliance.want((struct {
+            fn f(x: u32) f32 {
+                return x;
+            }
+        }).f(5)) },
         .{ .src = &.{ "fn f(x: f32) f64 { return x; }", "f(1.5)" }, .want = compliance.want((struct {
             fn f(x: f32) f64 {
                 return x;
@@ -145,14 +183,18 @@ test "compliance: a generic return body assigns and mutates a T-typed local" {
     });
 }
 
-test "compliance: a generic return coerces a runtime value type-based" {
+test "compliance: a generic return coerces a comptime-known argument by value" {
     try compliance.check(a, &.{
         .{ .src = &.{ "fn make(comptime T: type, x: u16) T { return x; }", "make(u16, 300)" }, .want = compliance.want((struct {
             fn make(comptime T: type, x: u16) T {
                 return x;
             }
         }).make(u16, 300)) },
-        .{ .src = &.{ "fn make(comptime T: type, x: u16) T { return x; }", "make(u8, 5)" }, .reject = true, .ctx = .runtime_body },
+        .{ .src = &.{ "fn make(comptime T: type, x: u16) T { return x; }", "make(u8, 5)" }, .want = compliance.want((struct {
+            fn make(comptime T: type, x: u16) T {
+                return x;
+            }
+        }).make(u8, 5)) },
     });
 }
 
@@ -416,7 +458,7 @@ test "compliance: a pointer to a sentinel array coerces to the same pointer with
             const p: *const [5]u8 = "hello";
             break :blk p[1];
         }) },
-        // The coerced pointer keeps the byte-string display form (deliberate `.rendered`
+        // ? The coerced pointer keeps the byte-string display form (deliberate `.rendered`
         // divergence from `{any}`, like any `*const [n]u8`; see string_render_test).
         .{ .src = &.{"@as(*const [5]u8, \"hello\")"}, .rendered = "\"hello\"" },
     });
