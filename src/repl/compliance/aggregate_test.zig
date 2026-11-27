@@ -114,8 +114,8 @@ test "compliance: vector type renders across awkward element widths" {
 
 test "compliance: void and explicit tuple types" {
     try compliance.check(a, &.{
-        .{ .src = &.{"{}"}, .want = compliance.want({}) },
-        .{ .src = &.{".{ 1, {} }"}, .want = compliance.want(.{ 1, {} }) },
+        .{ .src = &.{"{}"}, .rendered = "{}" },
+        .{ .src = &.{".{ 1, {} }"}, .rendered = ".{ 1, {} }" },
         .{ .src = &.{"@as(i32, {})"}, .reject = true },
         .{ .src = &.{"@as(void, 5)"}, .reject = true },
         .{
@@ -126,18 +126,14 @@ test "compliance: void and explicit tuple types" {
             }),
         },
         .{ .src = &.{"struct { i32, void }"}, .want = compliance.want(struct { i32, void }) },
-        .{
-            .src = &.{ "const x: struct { i32, f128, void } = .{ 420, 2.5, {} };", "x" },
-            .want = compliance.want(blk: {
-                const x: struct { i32, f128, void } = .{ 420, 2.5, {} };
-                break :blk x;
-            }),
-        },
-        .{ .src = &.{"const x: struct { i32 } = .{ {} };"}, .reject = true },
-        .{ .src = &.{"const x: struct { void } = .{ 420 };"}, .reject = true },
-        .{ .src = &.{"const x: struct { i32, f128 } = .{ 1 };"}, .reject = true },
-        .{ .src = &.{"const x: struct { i32 } = .{ 1, 2 };"}, .reject = true },
-        // A tuple's comptime field takes no runtime space.
+        .{ .src = &.{ "const x: struct { i32, f128, void } = .{ 420, 2.5, {} };", "x" }, .rendered = ".{ 420, 2.5, {} }" },
+        // ? A declaration is analyzed when a line references it,
+        // so each reads `x` to reach its error.
+        .{ .src = &.{ "const x: struct { i32 } = .{ {} };", "x" }, .reject = true },
+        .{ .src = &.{ "const x: struct { void } = .{ 420 };", "x" }, .reject = true },
+        .{ .src = &.{ "const x: struct { i32, f128 } = .{ 1 };", "x" }, .reject = true },
+        .{ .src = &.{ "const x: struct { i32 } = .{ 1, 2 };", "x" }, .reject = true },
+        // ? A tuple's comptime field doesn't take any runtime space.
         .{ .src = &.{"@sizeOf(struct { u32, comptime i32 = 7 })"}, .want = compliance.want(@sizeOf(struct { u32, comptime i32 = 7 })) },
         .{ .src = &.{"blk: { const T = struct { u32, comptime i32 = 7 }; const t: T = .{ 3, 7 }; break :blk t[1]; }"}, .want = compliance.want(blk: {
             const T = struct { u32, comptime i32 = 7 };
