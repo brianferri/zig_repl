@@ -17,7 +17,7 @@ pub const history_max_entries: u32 = 1000;
 /// Every method but `readLine` writes only here.
 writer: *std.Io.Writer,
 gpa: std.mem.Allocator,
-buffer: std.ArrayListUnmanaged(u8),
+buffer: std.ArrayList(u8),
 cursor: u32,
 /// Visible rows the current draw occupies (prompt line + one per
 /// embedded `\n`); the next redraw clears this far below.
@@ -28,12 +28,12 @@ lines_drawn: u32,
 /// bottom row, wiping prompt + history above the input area.
 cursor_row_drawn: u32,
 /// Ring of previously-submitted inputs, oldest-first; entries are gpa-owned.
-history: std.ArrayListUnmanaged([]u8),
+history: std.ArrayList([]u8),
 /// 0 = newest entry; null = not in recall mode (editing live draft).
 history_offset: ?u32,
 /// Snapshot of `buffer` before entering history mode, so down-past-newest
 /// can restore the in-progress edit.
-draft: std.ArrayListUnmanaged(u8),
+draft: std.ArrayList(u8),
 
 pub fn init(gpa: std.mem.Allocator, writer: *std.Io.Writer) LineEditor {
     assert(@intFromPtr(writer) != 0);

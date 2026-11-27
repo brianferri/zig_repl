@@ -179,7 +179,7 @@ fn buildActive(
     response: []const u8,
 ) ![]const *Protocol {
     assert(known.len > 0);
-    var list: std.ArrayListUnmanaged(*Protocol) = .empty;
+    var list: std.ArrayList(*Protocol) = .empty;
     errdefer list.deinit(gpa);
     for (known) |p| {
         if (Protocol.detectSupport(p, response)) try list.append(gpa, p);

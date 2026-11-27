@@ -12,7 +12,7 @@ const Mock = @This();
 
 interface: Device,
 /// Pending events, oldest at `head`; `readEvent` advances `head`, so a drained queue keeps its capacity.
-queue: std.ArrayListUnmanaged(Event.Event),
+queue: std.ArrayList(Event.Event),
 head: usize,
 gpa: std.mem.Allocator,
 
