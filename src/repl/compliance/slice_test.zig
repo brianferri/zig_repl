@@ -233,26 +233,14 @@ test "compliance: storing through a pointer-to-array writes the sub-array range"
     });
 }
 
-// A whole slice or single-item pointer to an array displays its elements the way `{any}` does
-// (`*[N]T` prints as the `[]const T` it points at); a byte slice keeps its string form.
-test "compliance: a slice or pointer-to-array renders its elements" {
+// A slice or pointer to an array renders as `@compileLog` prints it: a pointer shows the whole array
+// it points into, and a slice adds its `[0..len]` range.
+test "compliance: a slice or pointer-to-array renders as @compileLog prints it" {
     try compliance.check(a, &.{
-        .{ .src = &.{"blk: { const arr = [_]i32{ 1, 2, 3, 4, 5 }; break :blk arr[1..3]; }"}, .want = compliance.want(blk: {
-            const arr = [_]i32{ 1, 2, 3, 4, 5 };
-            break :blk arr[1..3];
-        }) },
-        .{ .src = &.{"blk: { const arr = [_]i32{ 1, 2, 3, 4, 5 }; break :blk &arr; }"}, .want = compliance.want(blk: {
-            const arr = [_]i32{ 1, 2, 3, 4, 5 };
-            break :blk &arr;
-        }) },
-        .{ .src = &.{"blk: { const s: []const i32 = &.{ 7, 8, 9 }; break :blk s; }"}, .want = compliance.want(blk: {
-            const s: []const i32 = &.{ 7, 8, 9 };
-            break :blk s;
-        }) },
-        .{ .src = &.{"blk: { const flags = [_]bool{ true, false, true }; break :blk flags[0..2]; }"}, .want = compliance.want(blk: {
-            const flags = [_]bool{ true, false, true };
-            break :blk flags[0..2];
-        }) },
+        .{ .src = &.{"blk: { const arr = [_]i32{ 1, 2, 3, 4, 5 }; break :blk arr[1..3]; }"}, .rendered = "&.{ 1, 2, 3, 4, 5 }" },
+        .{ .src = &.{"blk: { const arr = [_]i32{ 1, 2, 3, 4, 5 }; break :blk &arr; }"}, .rendered = "&.{ 1, 2, 3, 4, 5 }" },
+        .{ .src = &.{"blk: { const s: []const i32 = &.{ 7, 8, 9 }; break :blk s; }"}, .rendered = "&.{ 7, 8, 9 }[0..3]" },
+        .{ .src = &.{"blk: { const flags = [_]bool{ true, false, true }; break :blk flags[0..2]; }"}, .rendered = "&.{ true, false, true }" },
     });
 }
 
