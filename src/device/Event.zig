@@ -74,7 +74,7 @@ pub const key = struct {
     pub const escape: u21 = 0x1b;
     pub const backspace: u21 = 0x7f;
 
-    // Navigation: U+E000 PUA block, offsets 0x04..0x0D.
+    // * Navigation: U+E000 PUA block, offsets 0x04..0x0D.
     pub const insert: u21 = 0xe004;
     pub const delete: u21 = 0xe005;
     pub const left: u21 = 0xe006;
@@ -86,7 +86,7 @@ pub const key = struct {
     pub const home: u21 = 0xe00c;
     pub const end: u21 = 0xe00d;
 
-    // Function keys F1..F12: U+E014..U+E01F.
+    // * Function keys F1..F12: U+E014..U+E01F.
     pub const f1: u21 = 0xe014;
     pub const f2: u21 = 0xe015;
     pub const f3: u21 = 0xe016;
@@ -114,7 +114,7 @@ test "Modifiers.fromParam: 2 (shift) decodes shift" {
 }
 
 test "Modifiers.fromParam: 6 (shift+ctrl) decodes both" {
-    // Wire form: shift=1, alt=2, ctrl=4 -> shift+ctrl raw = 5+1 = 6.
+    // * Wire form: shift=1, alt=2, ctrl=4 -> shift+ctrl raw = 5+1 = 6.
     const m = Modifiers.fromParam(6);
     try std.testing.expect(m.shift);
     try std.testing.expect(m.ctrl);
