@@ -1155,7 +1155,7 @@ pub const Interpreter = struct {
         const refs: []const Air.Inst.Ref = @ptrCast(air.extra.items[ty_pl.payload..][0..len]);
         const is_indexed = ty.zigTypeTag(zcu) == .array or ty.zigTypeTag(zcu) == .vector;
         const is_bool_vector = ty.zigTypeTag(zcu) == .vector and ty.childType(zcu).toIntern() == .bool_type;
-        if (is_bool_vector or ty.containerLayout(zcu) == .@"bitpack") {
+        if (is_bool_vector or (!is_indexed and ty.containerLayout(zcu) == .@"bitpack")) {
             const elems = try self.arena.allocator().alloc(Index, len);
             for (refs, elems) |ref, *elem| elem.* = (try self.scalar(pt, air, ref, frame)).toIntern();
             return self.encode(pt, try pt.aggregateValue(ty, elems));
