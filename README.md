@@ -1,13 +1,3 @@
----
-accent:    "#f7a41d"
-bg:        "#0e1116"
-dark:       true
-font:       Inter
-titleFont:  Inter
-mono:      "JetBrains Mono"
-particles:  false
----
-
 # zig-repl
 
 An expression-first REPL for Zig.
@@ -76,14 +66,30 @@ Pointers, optionals, and error unions, with the pointer-cast family
 
 ## Web explorer
 
-The wasm frontend is two views over the same core:
+The wasm frontend is three views over the same core:
 
-- a **REPL** with persistent session state, and
-- an **explorer** that renders the **AST** and the tree-walked **ZIR** for any
-  input side by side, so you can watch the front end lower your code.
+- a **REPL** with persistent session state,
+- an **explorer** that previews an input's value and type and shows each stage
+  the compiler takes it through: its **AST** and tree-walked **ZIR**, then, for
+  each function the x86_64 backend compiles, its **AIR**, **MIR** and
+  **assembly**. Every line is colored by the source line it came from, in
+  every stage and in the editor, and hovering one highlights the rest, and
+- an **environment** of files, kept in the browser's storage, that compiles a
+  program through the self-hosted backend and runs it.
+
+The compiler and each program run in their own Web Worker, so a line or a
+program can run for as long as it takes: **stop** ends the compiler's work
+(starting an empty session) and the environment's **Stop** ends the program.
+
+A running program can serve HTTP. The page gives it a listening socket on
+descriptor 6, and the page's service worker hands it every request the same
+browser makes under `./serve/` next to the page, from a tab or from `fetch`;
+requests from outside the browser, such as `curl`, reach the static server
+only. `serve.zig` in a fresh environment shows the pattern: a
+`std.Io.net.Server` on that descriptor, accepting the connections
+`std.http.Server` answers. WASI preview 1 can't create or bind a socket, so the
+program serves on the one the page opens; the vendored standard library accepts,
+reads, writes, shuts down and closes connections on WASI.
 
 ---
 
-This README is a valid [dropdeck](https://brianferri.github.io/dropdeck)!
-
-Drop it into the presenter to read these notes as slides.
