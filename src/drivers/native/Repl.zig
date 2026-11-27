@@ -11,7 +11,7 @@ const renderValue = core.render.Value.render;
 const LineEditor = @import("editor").LineEditor;
 const Terminal = @import("terminal").Terminal;
 const themes = @import("editor").themes;
-const Commands = @import("root.zig").commands;
+const Commands = @import("../native.zig").commands;
 
 const Repl = @This();
 
@@ -60,16 +60,12 @@ pub fn run(repl: *Repl, environ: *const std.process.Environ.Map) !void {
     const stdin = &stdin_reader.interface;
     const stdout = &stdout_writer.interface;
 
-    // The interpreter delegates every runtime leaf (the print sink, the clock)
-    // to the frontend's host Io.
-    repl.session.runtime.io = repl.io;
-
     if (repl.is_interactive) return repl.runInteractive(stdout, environ);
     return repl.runCooked(stdin, stdout);
 }
 
 fn runInteractive(repl: *Repl, stdout: *std.Io.Writer, environ: *const std.process.Environ.Map) !void {
-    // A `var` local so `readEvent` can take a mutable `&terminal`.
+    // ? A `var` local so `readEvent` can take a mutable `&terminal`.
     var terminal = Terminal.init(repl.session.gpa, repl.io, stdout, environ) catch |err| {
         try stdout.print("raw-mode terminal unavailable ({s}); using cooked mode\n", .{@errorName(err)});
         try stdout.flush();
@@ -101,7 +97,7 @@ fn runInteractive(repl: *Repl, stdout: *std.Io.Writer, environ: *const std.proce
 
 fn runCooked(repl: *Repl, stdin: *std.Io.Reader, stdout: *std.Io.Writer) !void {
     while (!repl.should_quit) {
-        // No Terminal in cooked mode, so no color level: the prompt stays uncolored.
+        // ? No Terminal in cooked mode, so no color level: the prompt stays uncolored.
         try repl.theme.primary.write(stdout, .none);
         try stdout.flush();
         const maybe_line = stdin.takeDelimiter('\n') catch |err| switch (err) {
@@ -129,17 +125,29 @@ fn dispatch(repl: *Repl, raw_line: []const u8, stdout: *std.Io.Writer) !void {
     assert(raw_line.len <= input_buffer_bytes);
     const trimmed = std.mem.trim(u8, raw_line, " \t\r");
     if (trimmed.len == 0) return;
-    if (trimmed[0] != ':') return repl.evaluate(trimmed, stdout);
-    try Commands.dispatch(repl, trimmed[1..], stdout);
+    const outcome = if (trimmed[0] != ':')
+        repl.evaluate(trimmed, stdout)
+    else
+        Commands.dispatch(repl, trimmed[1..], stdout);
+    // ? A line that fails inside the REPL is reported and the prompt goes on; only a broken
+    // stdout ends the loop.
+    outcome catch |err| switch (err) {
+        error.WriteFailed => return error.WriteFailed,
+        else => {
+            try stdout.print("internal error: {t}\n", .{err});
+            try stdout.flush();
+        },
+    };
 }
 
 fn evaluate(repl: *Repl, input: []const u8, stdout: *std.Io.Writer) !void {
     assert(input.len > 0);
     assert(input.len <= input_buffer_bytes);
     if (try eval.report(repl.session, input, stdout)) |value| {
-        try renderValue(value, repl.session.intern_pool, repl.session, stdout);
+        try renderValue(value, repl.session.zcu(), stdout);
         try stdout.writeByte('\n');
     }
+    try stdout.flush();
 }
 
 test "echoInput: interactive mode writes nothing (repl echoes via line discipline)" {
