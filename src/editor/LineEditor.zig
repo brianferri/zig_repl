@@ -6,7 +6,7 @@ const std = @import("std");
 const assert = std.debug.assert;
 const Device = @import("device").Device;
 const Event = @import("device").Event;
-const themes = @import("theme/root.zig");
+const themes = @import("theme.zig");
 const ColorLevel = @import("device").Color.ColorLevel;
 
 const LineEditor = @This();

@@ -53,7 +53,7 @@ fn vtableReadEvent(d: *Device) anyerror!?Event.Event {
 
 const testing = std.testing;
 const LineEditor = @import("../LineEditor.zig");
-const themes = @import("../theme/root.zig");
+const themes = @import("../theme.zig");
 
 fn pushKeys(dev: *Mock, bytes: []const u8) !void {
     for (bytes) |b| try dev.push(.{ .key_press = .{ .codepoint = b } });

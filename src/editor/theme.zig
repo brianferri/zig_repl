@@ -3,13 +3,13 @@
 const std = @import("std");
 const assert = std.debug.assert;
 
-pub const Theme = @import("../Theme.zig");
+pub const Theme = @import("Theme.zig");
 const ColorLevel = @import("device").Color.ColorLevel;
 
 pub const themes = [_]*const Theme{
-    &@import("zig.zig").theme,
-    &@import("adwaita_dark.zig").theme,
-    &@import("catppuccin.zig").theme,
+    &@import("theme/zig.zig").theme,
+    &@import("theme/adwaita_dark.zig").theme,
+    &@import("theme/catppuccin.zig").theme,
 };
 
 pub const default = themes[0];
