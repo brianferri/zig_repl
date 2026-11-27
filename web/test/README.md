@@ -10,5 +10,6 @@ The harness drives a *served* page, so build and serve the frontend first:
 Then, from this directory:
 
     npm install                   # first time
-    npm test                      # drives http://localhost:3000 (BASE_URL overrides)
+    npm test                      # drives http://localhost:3000 (BASE_URL overrides) in Chromium
+    BROWSER=firefox npm test      # or firefox, webkit (npx playwright install <browser> first)
     npm run check                 # typecheck tests + ../public (checkJs) + eslint
