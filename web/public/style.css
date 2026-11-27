@@ -132,6 +132,14 @@ main {
     color: var(--accent-dim);
 }
 
+.muted {
+    color: var(--overlay);
+}
+
+.error {
+    color: var(--red);
+}
+
 #repl-form {
     display: flex;
     align-items: flex-start;
@@ -164,30 +172,224 @@ main {
     flex-direction: row;
 }
 
-#editor {
-    flex: 0 0 42%;
-    min-width: 16rem;
-    resize: none;
-    background: var(--mantle);
-    border: none;
-    color: inherit;
-    font: inherit;
-    padding: 1rem;
-    outline: none;
-    tab-size: 4;
-}
-
-#panels {
-    flex: 1;
-    min-width: 0;
+#explorer-side {
+    flex: 0 0 32%;
+    min-width: 18rem;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    background: var(--mantle);
 }
 
-/* Drag handle between the editor and the panels. Transparent grab strip; the
-   visible divider is the border. (The section boundaries are dragged via their
-   labelled headers -- see `.pane > h2` below.) */
+#editor-frame {
+    position: relative;
+    flex: 1 1 45%;
+    min-height: 10rem;
+    overflow: hidden;
+}
+
+#out-result {
+    margin: 0;
+    padding: 0.5rem 1rem;
+    border-top: 1px solid var(--surface0);
+    color: var(--green);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#out-result:empty {
+    display: none;
+}
+
+#explain {
+    flex: 1 1 55%;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    padding: 1rem;
+    border-top: 1px solid var(--surface0);
+}
+
+#explain-source {
+    color: var(--yellow);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#explain-stages,
+#explain-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.explain-stage {
+    display: flex;
+    gap: 0.75rem;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.explain-stage > span:first-child {
+    flex: none;
+    width: 4.5rem;
+    color: var(--subtext);
+}
+
+.explain-stage > span:last-child,
+.explain-note > span:last-child {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#explain-notes:not(:empty) {
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--surface0);
+}
+
+/* A note on an instruction (see `explorer/notes.js`). */
+.note {
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.note > * {
+    margin: 0 0 0.6rem;
+}
+
+.note h3 {
+    font-size: 14px;
+    color: var(--accent);
+}
+
+.note h4 {
+    margin-top: 0.9rem;
+    font-size: 12px;
+    color: var(--subtext);
+}
+
+/* In a note's heading, the bold letters are the ones the instruction's name is made of. */
+.note h3 strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+/* A note opened inside another: an embedded manual entry, or a linked note expanded. */
+.note .note {
+    margin-top: 0.6rem;
+    padding-left: 0.75rem;
+    border-left: 2px solid var(--accent-dim);
+}
+
+.note code {
+    font-family: inherit;
+    color: var(--yellow);
+}
+
+.note blockquote {
+    padding-left: 0.75rem;
+    border-left: 2px solid var(--surface1);
+    color: var(--subtext);
+}
+
+.note ul {
+    padding-left: 1.1rem;
+}
+
+.note a {
+    color: var(--accent);
+}
+
+.note table {
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.note th,
+.note td {
+    padding: 0.2rem 0.5rem;
+    border: 1px solid var(--surface0);
+    text-align: left;
+    vertical-align: top;
+}
+
+.note-example textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--surface1);
+    border-radius: 6px 6px 0 0;
+    background: var(--base);
+    color: var(--text);
+    font: inherit;
+    resize: none;
+}
+
+.note-result {
+    margin: 0;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--surface1);
+    border-top: 0;
+    border-radius: 0 0 6px 6px;
+    color: var(--green);
+    white-space: pre-wrap;
+}
+
+/* The editor's text sits over a copy of its lines, which carries each line's color. Both lay
+   their lines out alike, unwrapped, and the copy scrolls with the editor. */
+#editor-backdrop,
+#editor {
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 1rem;
+    font: inherit;
+    line-height: 1.5;
+    tab-size: 4;
+    white-space: pre;
+}
+
+#editor-backdrop {
+    overflow: hidden;
+    color: transparent;
+    pointer-events: none;
+}
+
+#editor {
+    resize: none;
+    background: transparent;
+    border: none;
+    color: inherit;
+    outline: none;
+    overflow: auto;
+}
+
+/* Each span an instruction has gets one of these colors, shared by every instruction with that
+   span, in every stage, and by its text in the editor. */
+/* The colors the explorer's spans cycle through: a tint behind text, and a ribbon's fill. */
+.span-color-0 { --span-color: 247 164 29; }
+.span-color-1 { --span-color: 155 181 86; }
+.span-color-2 { --span-color: 96 165 250; }
+.span-color-3 { --span-color: 229 83 75; }
+.span-color-4 { --span-color: 192 132 252; }
+.span-color-5 { --span-color: 45 212 191; }
+.span-color-6 { --span-color: 245 197 66; }
+.span-color-7 { --span-color: 244 114 182; }
+.uncolored { --span-color: 143 137 127; }
+
+.span-color-0, .span-color-1, .span-color-2, .span-color-3,
+.span-color-4, .span-color-5, .span-color-6, .span-color-7 {
+    background: rgb(var(--span-color) / 0.16);
+}
+
+/* Drag handle between two side-by-side panes. Transparent grab strip; the visible divider is the
+   border. */
 .gutter {
     flex: none;
     background: transparent;
@@ -203,142 +405,196 @@ main {
     border-left: 1px solid var(--surface0);
 }
 
-/* Each section opens with its label sitting on a 1px rule -- `-- ZIR -------`
-   -- using the same divider line as the nav and the editor split */
-.pane {
+#stages {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
 }
 
-/* Result sizes to its short content; the two big panes share the rest until a
-   gutter pins one to a fixed height. */
-#pane-result {
-    flex: 0 0 auto;
-}
-
-#pane-ast,
-#pane-zir {
-    flex: 1 1 0;
-}
-
-.pane > h2 {
+#stages-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.6rem;
-    margin: 0;
-    padding: 0.7rem 1rem 0.4rem;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    gap: 1.25rem;
+    padding: 0.5rem 1rem;
+    border-bottom: 1px solid var(--surface0);
+    font-size: 13px;
     color: var(--subtext);
 }
 
-.pane > h2::before {
-    content: "";
-    width: 1.25rem;
-    border-top: 1px solid var(--surface0);
+#stages-toolbar label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
 }
 
-.pane > h2::after {
-    content: "";
-    flex: 1;
-    border-top: 1px solid var(--surface0);
+#show-debug {
+    accent-color: var(--accent);
 }
 
-/* Every section but the first has a section above it, so its labelled header
-   doubles as the drag handle for that boundary. */
-.pane:not(:first-child) > h2 {
-    cursor: row-resize;
-}
-
-.pane:not(:first-child) > h2:hover {
+#lower-arch {
+    background: var(--base);
+    border: 1px solid var(--surface1);
+    border-radius: 6px;
     color: var(--text);
+    font: inherit;
+    padding: 0.2rem 0.5rem;
 }
 
-.pane:not(:first-child) > h2:hover::before,
-.pane:not(:first-child) > h2:hover::after {
-    border-color: var(--overlay);
-}
-
-.pane > pre {
+#lowering-status {
     margin: 0;
-    padding: 0.4rem 1rem 0.8rem;
-    min-height: 0;
-    overflow: auto;
-    white-space: pre;
-}
-
-#pane-result > h2 {
-    color: var(--green);
-}
-
-#pane-result > pre {
-    font-size: 15px;
+    padding: 0 1rem;
+    color: var(--subtext);
     white-space: pre-wrap;
-    word-break: break-word;
 }
 
-.nodes {
-    flex: 1 1 0;
+#lowering-status:not(:empty) {
+    padding: 0.5rem 1rem;
+}
+
+#lowering-status.error {
+    color: var(--red);
+}
+
+#stages-scroll {
+    flex: 1;
     min-height: 0;
     overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    padding: 0.6rem 1rem;
 }
 
-.node {
+/* Five stages with a ribbon gutter between each pair; the gutter width is the explorer's
+   `RIBBON_WIDTH`. */
+#stages-grid {
+    display: grid;
+    grid-template-columns:
+        minmax(13rem, 1fr) 56px minmax(15rem, 1fr) 56px minmax(16rem, 1.1fr) 56px
+        minmax(15rem, 1fr) 56px minmax(14rem, 1fr);
+    min-width: 85rem;
+    padding: 0 1rem 2rem 0;
+}
+
+.stage-head,
+.pass-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: 2.5rem;
+    box-sizing: border-box;
     display: flex;
-    gap: 0.6rem;
-    align-items: baseline;
-    padding: 0.1rem 0.4rem;
+    align-items: flex-end;
+    padding-bottom: 0.5rem;
+    background: var(--base);
+}
+
+.stage-head {
+    gap: 0.5rem;
+    padding-left: 0.5rem;
+}
+
+.stage-head b {
+    color: var(--accent);
+}
+
+.stage-head span {
+    font-size: 12px;
+    color: var(--subtext);
+}
+
+.pass-head {
+    justify-content: center;
+    font-size: 11px;
+    color: var(--subtext);
+}
+
+.stage {
+    min-width: 0;
+}
+
+/* One row of a stage; its height is the explorer's `ROW_PITCH`, which places the ribbons. */
+.stage-row {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 24px;
+    box-sizing: border-box;
+    padding: 0 0.5rem;
+    border: 0;
     border-radius: 4px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    line-height: 24px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     cursor: default;
 }
 
-.node .tag {
+.stage-row:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.stage-row.function {
     color: var(--accent);
-    font-size: 11px;
-    min-width: 8rem;
 }
 
-.node .frag {
-    color: var(--text);
-    white-space: pre;
+.stage-row.label,
+.stage-row.outside,
+.stage-row.uncolored {
+    color: var(--subtext);
 }
 
-.tree-node {
-    display: flex;
-    flex-direction: column;
+.stage-row.dim {
+    opacity: 0.32;
 }
 
-.tree-node > .node {
-    align-self: flex-start;
+.stage-row.on {
+    box-shadow: inset 0 0 0 2px var(--yellow);
 }
 
-.tree-children {
-    display: flex;
-    flex-direction: column;
-    margin-left: 0.8rem;
-    padding-left: 0.4rem;
-    border-left: 1px solid var(--surface0);
+.stage-row .pill {
+    padding: 1px 6px;
+    border-radius: 4px;
 }
 
-.node.active {
-    background: var(--accent-dim);
+.stage-row .snippet {
+    color: var(--subtext);
 }
 
-.node.active .tag,
-.node.active .frag {
-    color: var(--crust);
+/* The lines that draw the syntax tree's shape. */
+.stage-row .guide {
+    position: absolute;
+    background: var(--overlay);
 }
 
-.node.linked {
-    background: var(--surface0);
+.ribbons svg {
+    display: block;
+    overflow: visible;
+}
+
+.ribbons path {
+    fill: rgb(var(--span-color));
+    fill-opacity: 0.3;
+}
+
+.ribbons path.on {
+    fill-opacity: 0.85;
+}
+
+.ribbons path.dim {
+    fill-opacity: 0.12;
+}
+
+/* The picked chain's text in the editor. */
+#editor-backdrop .on {
+    outline: 2px solid var(--yellow);
+    outline-offset: 1px;
+    border-radius: 2px;
 }
 
 #environment-view {
@@ -523,6 +779,32 @@ summary.dir-name::marker {
 #env-toolbar button:hover {
     border-color: var(--accent);
     color: var(--accent);
+}
+
+#env-toolbar button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+#env-toolbar button:disabled:hover {
+    border-color: var(--surface1);
+    color: var(--text);
+}
+
+nav button.stop,
+#env-toolbar button.stop:enabled {
+    color: var(--red);
+    border-color: var(--red);
+}
+
+nav button.stop {
+    border: 1px solid var(--red);
+    border-radius: 4px;
+    margin-left: auto;
+}
+
+nav button.stop + select {
+    margin-left: 0.5rem;
 }
 
 #env-editor {
