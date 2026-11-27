@@ -159,6 +159,7 @@ test {
     _ = @import("optional_test.zig");
     _ = @import("pointer_test.zig");
     _ = @import("reflect_test.zig");
+    _ = @import("runtime_test.zig");
     _ = @import("sad_paths_test.zig");
     _ = @import("slice_test.zig");
     _ = @import("string_render_test.zig");
