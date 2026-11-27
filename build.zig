@@ -180,6 +180,7 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     const pack_std = b.addRunArtifact(pack_tool);
     pack_std.addDirectoryArg(zig_dep.path("lib"));
     const std_targz = pack_std.addOutputFileArg("lib.tar.gz");
+    _ = pack_std.addDepFileOutputArg2("lib.d", .{});
 
     const wasm_step = b.step("wasm", "Build the wasm (WASI) REPL + web frontend");
     const web_dir: std.Build.InstallDir = .{ .custom = "web" };
