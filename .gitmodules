@@ -1,0 +1,4 @@
+[submodule "zig"]
+	path = src/compiler
+	url = https://codeberg.org/brianferri/zig.git
+	branch = repl-patches

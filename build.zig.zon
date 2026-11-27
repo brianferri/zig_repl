@@ -3,7 +3,9 @@
     .version = "0.0.0",
     .fingerprint = 0xd3f09a60d7a3304,
     .minimum_zig_version = "0.17.0-dev.1745",
-    .dependencies = .{},
+    .dependencies = .{
+        .zig = .{ .path = "src/compiler" },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",
