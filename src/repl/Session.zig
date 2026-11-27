@@ -56,6 +56,9 @@ sink: std.Io.Writer,
 interpreter: interp.Interpreter,
 /// The output intrinsic's name interned in this session's pool (see `intrinsics.write_byte_name`).
 write_byte_name: InternPool.OptionalNullTerminatedString,
+/// The page intrinsics' names interned in this session's pool (see `intrinsics.page_map_name`).
+page_map_name: InternPool.OptionalNullTerminatedString,
+page_unmap_name: InternPool.OptionalNullTerminatedString,
 
 /// Stands up the session against the standard library at `zig_lib`, caching incremental state
 /// under `cache_dir` and growing its source file in `source_dir`, a directory relative to the
@@ -87,6 +90,8 @@ pub fn init(
     self.sink = .fixed(&self.sink_buf);
     self.interpreter = .init(gpa);
     self.write_byte_name = .none;
+    self.page_map_name = .none;
+    self.page_unmap_name = .none;
     interp.register();
     self.activate();
 
@@ -96,14 +101,9 @@ pub fn init(
     {
         var guard = self.zcu().acquire();
         defer guard.release();
-        const write_byte = try self.intern_pool.getOrPutString(
-            self.gpa,
-            self.io,
-            guard.pt.tid,
-            intrinsics.write_byte_symbol,
-            .no_embedded_nulls,
-        );
-        self.write_byte_name = write_byte.toOptional();
+        self.write_byte_name = try self.internName(guard.pt.tid, intrinsics.write_byte_symbol);
+        self.page_map_name = try self.internName(guard.pt.tid, intrinsics.page_map_symbol);
+        self.page_unmap_name = try self.internName(guard.pt.tid, intrinsics.page_unmap_symbol);
     }
     self.activate();
 
@@ -132,6 +132,24 @@ fn activate(self: *Session) void {
     interp.active = &self.interpreter;
     intrinsics.sink = &self.sink;
     intrinsics.write_byte_name = self.write_byte_name;
+    intrinsics.page_map_name = self.page_map_name;
+    intrinsics.page_unmap_name = self.page_unmap_name;
+}
+
+/// `symbol` interned in the session's pool.
+fn internName(
+    self: *Session,
+    tid: Zcu.PerThread.Id,
+    symbol: []const u8,
+) !InternPool.OptionalNullTerminatedString {
+    const name = try self.intern_pool.getOrPutString(
+        self.gpa,
+        self.io,
+        tid,
+        symbol,
+        .no_embedded_nulls,
+    );
+    return name.toOptional();
 }
 
 /// Removes every line: the session declares nothing, and every container-level `var` is back at

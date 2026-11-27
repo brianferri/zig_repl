@@ -399,7 +399,14 @@ fn pointerValue(context: Context, promoted: *Promoted, ptr_ty: Type, pointer: Me
             .@"extern" => |info| info.owner_nav,
             else => return error.MalformedAir,
         } },
-        .local => |local_ty| local: {
+        .local, .heap => local: {
+            // * A heap block holds the untyped bytes an allocator hands out, so it reads back as an
+            // array of them.
+            const local_ty: Type = switch (allocation.origin) {
+                .local => |ty| ty,
+                .heap => try pt.arrayType(.{ .len = allocation.size, .child = .u8_type }),
+                .global, .constant, .function => unreachable,
+            };
             const entry = try promoted.getOrPut(context.arena, id);
             if (entry.found_existing) {
                 const val = entry.value_ptr.* orelse return error.SelfReferentialLocal;

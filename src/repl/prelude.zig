@@ -89,6 +89,42 @@ pub const std_options_debug_io = struct {
     };
 }.io;
 
+/// The ABI symbols for the page intrinsics, which map and unmap the blocks of the session's page
+/// allocator (see `os`).
+pub const page_map_symbol = "__repl_page_map";
+pub const page_unmap_symbol = "__repl_page_unmap";
+
+pub extern fn __repl_page_map(len: usize, alignment: usize) ?[*]u8;
+pub extern fn __repl_page_unmap(memory: [*]u8, len: usize) void;
+
+/// The session's page allocator, which the root file re-exports where `std.heap.page_allocator`
+/// reads it. Each allocation is a block of the interpreter's memory, mapped and unmapped through the
+/// page intrinsics. A block keeps its size, so a buffer that grows moves to a new block (see
+/// `std.mem.Allocator.noResize`).
+pub const os = struct {
+    pub const heap = struct {
+        pub const page_allocator: Allocator = .{ .ptr = undefined, .vtable = &vtable };
+
+        const Allocator = @import("std").mem.Allocator;
+        const Alignment = @import("std").mem.Alignment;
+
+        const vtable: Allocator.VTable = .{
+            .alloc = alloc,
+            .resize = Allocator.noResize,
+            .remap = Allocator.noRemap,
+            .free = free,
+        };
+
+        fn alloc(_: *anyopaque, len: usize, alignment: Alignment, _: usize) ?[*]u8 {
+            return __repl_page_map(len, alignment.toByteUnits());
+        }
+
+        fn free(_: *anyopaque, memory: []u8, _: Alignment, _: usize) void {
+            __repl_page_unmap(memory.ptr, memory.len);
+        }
+    };
+};
+
 /// The session's panic handler, which the root file re-exports where `std.lang.panic` reads it (see
 /// the language reference's "Panic Handler"). `std.debug.FullPanic` keeps the formatted safety
 /// panics; the message reaches the session sink through `std_options_debug_io`, and `@trap` then

@@ -214,6 +214,7 @@ pub const Interpreter = struct {
         defer self.line = null;
 
         var succeeded = false;
+        self.memory.startRun();
         defer self.memory.endRun(succeeded);
         defer for (line.line_locals.items) |id| self.memory.free(id);
 
@@ -963,6 +964,10 @@ pub const Interpreter = struct {
 
         switch (ip.indexToKey(callee)) {
             .@"extern" => |ext| {
+                const name = ip.getNav(ext.owner_nav).name.toOptional();
+                if (name == intrinsics.page_map_name) return self.pageMap(pt, air, call.args, frame);
+                if (name == intrinsics.page_unmap_name) return self.pageUnmap(pt, air, call.args, frame);
+
                 const arg_values = try self.arena.allocator().alloc(Value, call.args.len);
                 for (call.args, arg_values) |ref, *value| value.* = try self.scalar(pt, air, ref, frame);
                 const result = (try intrinsics.handleExtern(pt, ext, arg_values)) orelse return error.UnhandledExtern;
@@ -988,8 +993,57 @@ pub const Interpreter = struct {
         const allocation = self.memory.get(id);
         return switch (allocation.origin) {
             .function => |func| func,
-            .local, .global, .constant => null,
+            .local, .global, .constant, .heap => null,
         };
+    }
+
+    /// Services the page map intrinsic, `fn (len: usize, alignment: usize) ?[*]u8` (see
+    /// `prelude.os`): a pointer to a new heap block, or null when the heap can't hold it.
+    fn pageMap(
+        self: *Interpreter,
+        pt: PerThread,
+        air: *const Air,
+        args: []const Air.Inst.Ref,
+        frame: []const Bytes,
+    ) Error!Bytes {
+        std.debug.assert(args.len == 2);
+        const len = try self.definedScalar(pt, air, args[0], frame);
+        const alignment_bytes = try self.definedScalar(pt, air, args[1], frame);
+        // ? `std.mem.Allocator` maps neither an empty block nor one at an alignment other than a
+        // power of two, so either is a broken allocator.
+        if (len == 0 or !std.math.isPowerOfTwo(alignment_bytes)) return error.IllegalBehavior;
+
+        const id = self.memory.map(len, .fromByteUnits(alignment_bytes)) orelse
+            return self.zeroBytes(layout.pointerSize(pt.zcu));
+        return self.pointerBytes(pt, .{ .allocation = id, .address = self.memory.get(id).address });
+    }
+
+    /// Services the page unmap intrinsic, `fn (memory: [*]u8, len: usize) void` (see `prelude.os`).
+    fn pageUnmap(
+        self: *Interpreter,
+        pt: PerThread,
+        air: *const Air,
+        args: []const Air.Inst.Ref,
+        frame: []const Bytes,
+    ) Error!Bytes {
+        std.debug.assert(args.len == 2);
+        const ptr = try self.pointer(pt, air, args[0], frame);
+        const len = try self.definedScalar(pt, air, args[1], frame);
+        try self.memory.unmap(ptr, len);
+        return self.zeroBytes(0);
+    }
+
+    /// An unsigned integer operand. An undefined one is illegal behavior.
+    fn definedScalar(
+        self: *Interpreter,
+        pt: PerThread,
+        air: *const Air,
+        ref: Air.Inst.Ref,
+        frame: []const Bytes,
+    ) Error!u64 {
+        const value = try self.scalar(pt, air, ref, frame);
+        if (value.isUndef(pt.zcu)) return error.IllegalBehavior;
+        return value.toUnsignedInt(pt.zcu);
     }
 
     /// The bytes of an operand: an interned constant written out, or an earlier result.

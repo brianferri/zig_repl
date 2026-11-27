@@ -27,15 +27,24 @@ allocations: std.ArrayList(Allocation) = .empty,
 next_address: u64 = first_address,
 /// The allocation of each global and constant, made on its first use (see `Origin`).
 named: std.AutoHashMapUnmanaged(Origin.Named, Allocation.Id) = .empty,
-/// The contents each global held before the running line first wrote it, so a failed run puts
-/// them back (see `endRun`).
+/// The contents each global and heap block held before the running line first wrote or unmapped
+/// it, so a failed run puts them back (see `endRun`).
 journal: std.array_hash_map.Auto(Allocation.Id, Bytes) = .empty,
+/// The bytes the live heap blocks hold together (see `map`).
+heap_bytes: u64 = 0,
+/// The index of the running line's first allocation (see `startRun`).
+run_first_allocation: u32 = 0,
 
 /// Where the first allocation is placed, above the page that holds the null address.
 pub const first_address: u64 = 0x10000;
 
 /// The unallocated bytes after every allocation.
 pub const guard_bytes: u64 = 16;
+
+/// The most bytes the live heap blocks hold together. A map past it fails, as a system's map fails
+/// when memory runs out, so a line that allocates without bound stops at `error.OutOfMemory` and
+/// the host keeps its own memory.
+pub const heap_bytes_max: u64 = 256 * 1024 * 1024;
 
 pub const Error = std.mem.Allocator.Error || error{
     /// An access outside an allocation, through a freed allocation, into a constant, or through a
@@ -70,6 +79,8 @@ pub const Origin = union(enum) {
     constant: compiler.InternPool.Key.Ptr.BaseAddr,
     /// A function's code, which a call through a pointer to it runs.
     function: Index,
+    /// A block of untyped bytes the page allocator mapped, until it is unmapped (see `map`).
+    heap,
 
     /// The origins made once per session, keyed so a second use finds the first allocation.
     pub const Named = union(enum) {
@@ -215,6 +226,36 @@ pub fn free(memory: *Memory, id: Allocation.Id) void {
     allocation.live = false;
 }
 
+/// A new heap block of `size` undefined bytes, at the next address `alignment` allows. Returns null
+/// when the block would take the heap past `heap_bytes_max` or the host is out of memory, as a
+/// system's map fails.
+pub fn map(memory: *Memory, size: u64, alignment: Alignment) ?Allocation.Id {
+    assert(size > 0);
+    assert(memory.heap_bytes <= heap_bytes_max);
+    if (size > heap_bytes_max - memory.heap_bytes) return null;
+    const id = memory.allocate(.heap, size, alignment) catch |err| switch (err) {
+        error.OutOfMemory => return null,
+        error.IllegalBehavior => unreachable,
+    };
+    memory.heap_bytes += size;
+    return id;
+}
+
+/// Unmaps the heap block `pointer` starts, which holds `size` bytes. Any other pointer or size is
+/// illegal behavior, as is unmapping a block twice. Its address stays reserved, so a pointer to it
+/// reads as dangling.
+pub fn unmap(memory: *Memory, pointer: Pointer, size: u64) Error!void {
+    const id = pointer.allocation orelse memory.find(pointer.address) orelse return error.IllegalBehavior;
+    const allocation = memory.get(id);
+    if (allocation.origin != .heap or !allocation.live) return error.IllegalBehavior;
+    if (pointer.address != allocation.address or size != allocation.size) return error.IllegalBehavior;
+
+    try memory.journalWrite(id);
+    allocation.bytes.deinit(memory.gpa);
+    allocation.live = false;
+    memory.heap_bytes -= allocation.size;
+}
+
 pub fn get(memory: *Memory, id: Allocation.Id) *Allocation {
     return &memory.allocations.items[@backingInt(id)];
 }
@@ -247,31 +288,54 @@ pub fn resolve(memory: *Memory, pointer: Pointer, len: u64, access: enum { read,
     if (offset + len > allocation.size) return error.IllegalBehavior;
     if (access == .write) switch (allocation.origin) {
         .local => {},
-        .global => try memory.journalGlobal(id),
+        .global, .heap => try memory.journalWrite(id),
         .constant, .function => return error.IllegalBehavior,
     };
     return .{ .id = id, .offset = offset };
 }
 
-/// Records a global's contents before the running line's first write to it.
-fn journalGlobal(memory: *Memory, id: Allocation.Id) Error!void {
+/// Records a global's or heap block's contents before the running line first writes or unmaps it.
+/// A heap block the line mapped itself goes when the line fails, so it has nothing to record.
+fn journalWrite(memory: *Memory, id: Allocation.Id) Error!void {
+    const allocation = memory.get(id);
+    if (allocation.origin == .heap and @backingInt(id) >= memory.run_first_allocation) return;
     const entry = try memory.journal.getOrPut(memory.gpa, id);
     if (entry.found_existing) return;
-    const allocation = memory.get(id);
     entry.value_ptr.* = allocation.bytes.slice(memory.gpa, 0, allocation.size) catch |err| {
         memory.journal.swapRemoveAt(entry.index);
         return err;
     };
 }
 
-/// Ends a line's run: a run that failed puts every global it wrote back as it was.
+/// Starts a line's run, which the allocations made from here on belong to.
+pub fn startRun(memory: *Memory) void {
+    assert(memory.journal.count() == 0);
+    memory.run_first_allocation = @intCast(memory.allocations.items.len);
+}
+
+/// Ends a line's run. A run that failed puts back every global and heap block it wrote, maps again
+/// every heap block it unmapped, and unmaps every heap block it mapped.
 pub fn endRun(memory: *Memory, succeeded: bool) void {
     for (memory.journal.keys(), memory.journal.values()) |id, *saved| {
         if (!succeeded) {
             const allocation = memory.get(id);
-            allocation.bytes.deinit(memory.gpa);
+            if (allocation.live) {
+                allocation.bytes.deinit(memory.gpa);
+            } else {
+                assert(allocation.origin == .heap);
+                allocation.live = true;
+                memory.heap_bytes += allocation.size;
+            }
             allocation.bytes = saved.*;
         } else saved.deinit(memory.gpa);
     }
     memory.journal.clearRetainingCapacity();
+
+    if (succeeded) return;
+    for (memory.allocations.items[memory.run_first_allocation..]) |*allocation| {
+        if (allocation.origin != .heap or !allocation.live) continue;
+        allocation.bytes.deinit(memory.gpa);
+        allocation.live = false;
+        memory.heap_bytes -= allocation.size;
+    }
 }

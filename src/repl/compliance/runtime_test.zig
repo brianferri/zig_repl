@@ -197,6 +197,37 @@ test "compliance: runtime control flow, errors, names and atomics" {
     });
 }
 
+test "compliance: runtime page allocations live in the interpreter's memory across lines" {
+    const std_import = "const std = @import(\"std\");";
+    const page = "std.heap.page_allocator";
+    try compliance.check(a, &.{
+        .{
+            .src = &.{ std_import, "var n: u32 = 100;", "blk: { var list: std.ArrayList(u32) = .empty; defer list.deinit(" ++ page ++ "); for (0..100) |i| list.append(" ++ page ++ ", @intCast(i)) catch unreachable; break :blk list.items[99] + n; }" },
+            .rendered = "199",
+        },
+        .{
+            .src = &.{ std_import, "var n: u32 = 100;", "blk: { var arena = std.heap.ArenaAllocator.init(" ++ page ++ "); defer arena.deinit(); const s = arena.allocator().alloc(u8, 3) catch unreachable; @memcpy(s, \"abc\"); break :blk s[1] + n; }" },
+            .rendered = "198",
+        },
+        .{
+            .src = &.{ std_import, "var list: std.ArrayList(u32) = .empty;", "blk: { list.append(" ++ page ++ ", 41) catch unreachable; break :blk list.items.len; }", "list.items[0] + 1" },
+            .rendered = "42",
+        },
+        .{
+            .src = &.{ std_import, "var list: std.ArrayList(u32) = .empty;", "blk: { list.append(" ++ page ++ ", 7) catch unreachable; break :blk list.items.len; }", "blk: { for (0..100) |i| list.append(" ++ page ++ ", @intCast(i)) catch unreachable; if (list.items.len > 1) @panic(\"x\"); break :blk list.items.len; }", "list.items.len * 10 + list.items[0]" },
+            .rendered = "17",
+        },
+        .{
+            .src = &.{ std_import, "var n: u32 = 1 << 30;", page ++ ".alloc(u8, n)" },
+            .rendered = "error.OutOfMemory",
+        },
+    });
+}
+
+test "compliance: unmapping a page allocation twice stops the run" {
+    try compliance.expectDiagnostic(a, &.{ "const std = @import(\"std\");", "var n: u32 = 4;", "blk: { const s = std.heap.page_allocator.alloc(u8, n) catch unreachable; std.heap.page_allocator.free(s); std.heap.page_allocator.free(s); break :blk n; }" }, "IllegalBehavior");
+}
+
 test "compliance: a runtime safety check panics through the session's handler" {
     try compliance.expectDiagnostic(a, &.{ "var n: u32 = 100;", "n + 4294967295" }, "panic: integer overflow");
     try compliance.expectDiagnostic(a, &.{ "var n: u32 = 100;", "n / (n - n)" }, "panic: division by zero");
