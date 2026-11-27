@@ -372,7 +372,7 @@ fn cancelInput(editor: *LineEditor) !Outcome {
 }
 
 fn clearScreen(editor: *LineEditor) !Outcome {
-    // Reset the tracking fields so the next redraw doesn't move up
+    // ? Reset the tracking fields so the next redraw doesn't move up
     // through a row that no longer exists.
     try editor.writer.writeAll("\x1b[2J\x1b[H");
     editor.lines_drawn = 0;
@@ -527,7 +527,7 @@ test "arrow up + edit keeps cursor bookkeeping inside drawn area" {
     _ = try ed.applyEvent(keyPress('X'));
     try ed.redraw(themes.default, .none);
     try testing.expectEqualStrings("abcX\ndef", ed.buffer.items);
-    // Guard: cursor_row_drawn set above lines_drawn made the next
+    // ! Guard: cursor_row_drawn set above lines_drawn made the next
     // redraw's CSI A overshoot into already-rendered terminal lines.
     try testing.expect(ed.cursor_row_drawn < ed.lines_drawn);
 }
@@ -546,8 +546,8 @@ test "moveCursorBelowInput descends past last input row before newline" {
     aw.clearRetainingCapacity();
     try ed.moveCursorBelowInput();
     const out = aw.writer.buffered();
-    // Guard: without a cursor-down the trailing `\r\n` lands inside the
-    // input area and the caller's output overwrites the last input row.
+    // ! Guard: the trailing `\r\n` needs a cursor-down before it, or it lands inside the input
+    // area and the caller's output overwrites the last input row.
     try testing.expect(std.mem.indexOf(u8, out, "\x1b[1B") != null);
     try testing.expect(std.mem.endsWith(u8, out, "\r\n"));
 }
