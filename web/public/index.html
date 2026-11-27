@@ -14,6 +14,7 @@
         <button id="tab-repl" class="active" data-view="repl-view">repl</button>
         <button id="tab-explorer" data-view="explorer-view">explorer</button>
         <button id="tab-environment" data-view="environment-view">environment</button>
+        <button id="compiler-stop" class="stop" title="Stop the compiler and start an empty session" hidden>stop</button>
         <select id="theme-select" aria-label="prompt theme"></select>
     </nav>
 
@@ -27,21 +28,49 @@
         </section>
 
         <section id="explorer-view" class="view" hidden>
-            <textarea id="editor" spellcheck="false"></textarea>
+            <aside id="explorer-side">
+                <div id="editor-frame">
+                    <div id="editor-backdrop" aria-hidden="true"></div>
+                    <textarea id="editor" spellcheck="false" wrap="off" aria-label="Source"></textarea>
+                </div>
+                <pre id="out-result"></pre>
+                <section id="explain" aria-label="Picked chain">
+                    <div id="explain-source" class="mono"></div>
+                    <div id="explain-stages"></div>
+                    <div id="explain-notes"></div>
+                </section>
+            </aside>
             <div class="gutter gutter-col"></div>
-            <div id="panels">
-                <section class="pane" id="pane-result">
-                    <h2>result</h2>
-                    <pre id="out-result"></pre>
-                </section>
-                <section class="pane" id="pane-ast">
-                    <h2>ast</h2>
-                    <div id="out-ast" class="nodes"></div>
-                </section>
-                <section class="pane" id="pane-zir">
-                    <h2>zir</h2>
-                    <div id="out-zir" class="nodes"></div>
-                </section>
+            <div id="stages">
+                <div id="stages-toolbar">
+                    <label><input type="checkbox" id="show-debug"> Show debug markers</label>
+                    <label>Target <select id="lower-arch">
+                        <option value="x86_64-linux">x86_64</option>
+                    </select></label>
+                </div>
+                <pre id="lowering-status"></pre>
+                <div id="stages-scroll">
+                    <div id="stages-grid">
+                        <div class="stage-head"><b>AST</b><span id="count-ast"></span></div>
+                        <div class="pass-head">AstGen</div>
+                        <div class="stage-head"><b>ZIR</b><span id="count-zir"></span></div>
+                        <div class="pass-head">Sema</div>
+                        <div class="stage-head"><b>AIR</b><span id="count-air"></span></div>
+                        <div class="pass-head">CodeGen</div>
+                        <div class="stage-head"><b>MIR</b><span id="count-mir"></span></div>
+                        <div class="pass-head">Lower</div>
+                        <div class="stage-head"><b>Assembly</b><span id="count-asm"></span></div>
+                        <div id="out-ast" class="stage"></div>
+                        <div id="ribbons-ast-zir" class="ribbons"></div>
+                        <div id="out-zir" class="stage"></div>
+                        <div id="ribbons-zir-air" class="ribbons"></div>
+                        <div id="out-air" class="stage"></div>
+                        <div id="ribbons-air-mir" class="ribbons"></div>
+                        <div id="out-mir" class="stage"></div>
+                        <div id="ribbons-mir-asm" class="ribbons"></div>
+                        <div id="out-asm" class="stage"></div>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -59,6 +88,7 @@
                     <span id="env-active"></span>
                     <button id="run-active">Run</button>
                     <button id="run-main">Run main.zig</button>
+                    <button id="run-stop" class="stop" disabled>Stop</button>
                 </div>
                 <textarea id="env-editor" spellcheck="false" placeholder="select or create a file"></textarea>
                 <pre id="env-output"></pre>
