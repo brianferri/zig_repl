@@ -43,7 +43,7 @@ test "compliance: @tagName of a tagged union names the active field" {
             .src = &.{"blk: { const U = union { a: u32, b: bool }; const u = U{ .a = 5 }; break :blk @tagName(u)[0]; }"},
             .reject = true,
         },
-        // The tag of an undefined tagged union is unknown, so its name cannot be taken.
+        // ? The tag of an undefined tagged union is unknown, so its name cannot be taken.
         .{ .src = &.{"blk: { const U = union(enum) { a: u32, b: u64 }; break :blk @tagName(@as(U, undefined)); }"}, .reject = true },
         .{ .src = &.{"blk: { const E = enum { x, y }; break :blk @tagName(@as(E, undefined)); }"}, .reject = true },
     });
@@ -333,28 +333,30 @@ test "compliance: union member declarations and decl literals" {
                 break :blk u == .b;
             }),
         },
-        // Reading a field of an undefined union cannot determine the active field: use-of-undef, not a crash.
+        // ? Reading a field of an undefined union cannot determine the active field, so it reports
+        // a use of undefined.
         .{ .src = &.{"blk: { const U = union(enum) { a: u32, b: u32 }; const u: U = undefined; break :blk u.a; }"}, .reject = true, .skip = true },
-        // A decl literal resolves against a container; a non-container result type has no members.
+        // ? A decl literal resolves against a container; a non-container result type doesn't have
+        // any members.
         .{ .src = &.{"@as(u8, .foo)"}, .reject = true },
     });
     try compliance.expectDiagnostic(a, &.{"@as(u8, .foo)"}, "type 'u8' has no members");
 }
 
-// A packed union reinterprets the backing bits on any field read (no active-tag check), like a packed struct.
-test "compliance: a packed union field reinterprets the backing bits" {
+// A bitpack union reinterprets the backing bits on any field read (no active-tag check), like a bitpackstruct.
+test "compliance: a bitpack union field reinterprets the backing bits" {
     try compliance.check(a, &.{
-        .{ .src = &.{"blk: { const U = packed union { x: u8, y: i8 }; const u = U{ .x = 200 }; break :blk u.x; }"}, .want = compliance.want(blk: {
-            const U = packed union { x: u8, y: i8 };
+        .{ .src = &.{"blk: { const U = bitpack union { x: u8, y: i8 }; const u = U{ .x = 200 }; break :blk u.x; }"}, .want = compliance.want(blk: {
+            const U = bitpack union { x: u8, y: i8 };
             const u = U{ .x = 200 };
             break :blk u.x;
         }) },
-        .{ .src = &.{"blk: { const U = packed union { x: u8, y: i8 }; const u = U{ .x = 200 }; break :blk u.y; }"}, .want = compliance.want(blk: {
-            const U = packed union { x: u8, y: i8 };
+        .{ .src = &.{"blk: { const U = bitpack union { x: u8, y: i8 }; const u = U{ .x = 200 }; break :blk u.y; }"}, .want = compliance.want(blk: {
+            const U = bitpack union { x: u8, y: i8 };
             const u = U{ .x = 200 };
             break :blk u.y;
         }) },
-        // All fields of a packed union must share one bit width.
-        .{ .src = &.{"blk: { const U = packed union { a: u8, b: u4 }; const u = U{ .a = 1 }; break :blk u.a; }"}, .reject = true },
+        // ? All fields of a bitpack union must share one bit width.
+        .{ .src = &.{"blk: { const U = bitpack union { a: u8, b: u4 }; const u = U{ .a = 1 }; break :blk u.a; }"}, .reject = true },
     });
 }
