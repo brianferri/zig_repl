@@ -2,76 +2,36 @@ import assert from "node:assert/strict";
 
 import { after, before, describe, test } from "node:test";
 
-import { chromium } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 
-import type { Browser, Page } from "playwright";
+import type { Browser, BrowserType, Page } from "playwright";
+
+import type { Binding, ZirNode } from "../public/wasm.js";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 
-interface AstNode {
-    id: number;
-    label: string;
-    lo: number;
-    hi: number;
-    children: Array<AstNode>;
-}
-
-interface ZirNode {
-    label: string;
-    detail?: string;
-    node?: number;
-    children: Array<ZirNode>;
-}
-
-interface Outline {
-    source: string;
-    ast: Array<AstNode>;
-    zir: Array<ZirNode>;
-}
+const BROWSERS: Record<string, BrowserType> = { chromium, firefox, webkit };
+const BROWSER_NAME = process.env.BROWSER ?? "chromium";
+const BROWSER = BROWSERS[BROWSER_NAME] as BrowserType | undefined;
+if (BROWSER === undefined) throw new Error(`BROWSER must be one of ${Object.keys(BROWSERS).join(", ")}`);
 
 declare global {
     interface Window {
-        repl: {
-            evalLine: (line: string) => string,
-            preview: (line: string) => string,
-            outline: (line: string) => Outline,
-            feed: (bytes: Uint8Array) => void,
-            inputState: () => { buffer: string, cursor: number },
-            takeSubmitted: () => string | null,
-            themes: () => Array<{
-                name: string,
-                accent: { r: number, g: number, b: number },
-                palette: Record<string, { r: number, g: number, b: number }>
-            }>,
-            fs: {
-                list: () => Array<{ path: string, kind: "file" | "directory" }>,
-                read: (path: string) => string,
-                write: (path: string, data: string) => void,
-                mkdir: (path: string) => void,
-                remove: (path: string) => void,
-                rename: (from: string, to: string) => void
-            },
-            run: (path: string) => string
-        };
+        repl: Binding;
     }
 }
 
-function flattenZir(nodes: Array<ZirNode>): Array<ZirNode> {
-    const out: Array<ZirNode> = [];
-    for (const node of nodes) {
-        out.push(node);
-        out.push(...flattenZir(node.children));
-    }
-    return out;
+function zirTagged(nodes: Array<ZirNode>, tag: string): ZirNode | undefined {
+    return nodes.find((node) => node.tag === tag);
 }
 
-await describe("wasm repl", async () => {
+await describe(`wasm repl (${BROWSER_NAME})`, async () => {
     let browser: Browser;
     let page: Page;
     const errors: Array<string> = [];
 
     before(async () => {
-        browser = await chromium.launch();
+        browser = await BROWSER.launch();
         page = await browser.newPage();
         page.on("pageerror", (error) => errors.push(String(error)));
         page.on("console", (message) => {
@@ -79,7 +39,7 @@ await describe("wasm repl", async () => {
                 errors.push(message.text());
         });
         await page.goto(BASE, { waitUntil: "load" });
-        await page.waitForSelector("body[data-ready]", { timeout: 15000 });
+        await page.waitForSelector("body[data-ready]", { timeout: 120000 });
     });
 
     after(async () => {
@@ -87,68 +47,87 @@ await describe("wasm repl", async () => {
     });
 
     await test("evaluates an expression to its value", async () => {
-        const out = await page.evaluate(() => window.repl.evalLine("1 + 2"));
+        const out = await page.evaluate(async () => window.repl.evalLine("1 + 2"));
         assert.match(out, /\b3\b/);
     });
 
     await test("persists session bindings across evaluations", async () => {
-        const first = await page.evaluate(() => window.repl.evalLine("const x = 40; x + 2"));
+        const first = await page.evaluate(async () => window.repl.evalLine("const x = 40; x + 2"));
         assert.match(first, /\b42\b/);
-        const second = await page.evaluate(() => window.repl.evalLine("x * 2"));
+        const second = await page.evaluate(async () => window.repl.evalLine("x * 2"));
         assert.match(second, /\b80\b/);
     });
 
     await test("emits evaluated std.debug.print output inline", async () => {
-        const out = await page.evaluate(() => window.repl.evalLine("@import(\"std\").debug.print(\"Hi {d}!\\n\", .{42})"));
+        const out = await page.evaluate(async () => {
+            return window.repl.evalLine("@import(\"std\").debug.print(\"Hi {d}!\\n\", .{42})");
+        });
         assert.match(out, /Hi 42!/);
     });
 
     await test("the shared line editor drives typing, editing, submit, and history from key bytes", async () => {
-        const r = await page.evaluate(() => {
-            const te = new TextEncoder();
-            const R = window.repl;
-            R.feed(te.encode("1 + 2"));
-            const typed = R.inputState();
-            R.feed(te.encode("\x7f")); // Backspace -> "1 + "
-            R.feed(te.encode("3")); // -> "1 + 3"
-            const { buffer: edited } = R.inputState();
-            R.feed(te.encode("\x1b[D\x1b[D")); // Left twice -> cursor 3
-            const { cursor } = R.inputState();
-            R.feed(te.encode("\x1b[F")); // End -> cursor 5
-            const { cursor: atEnd } = R.inputState();
-            R.feed(te.encode("\r")); // submit "1 + 3"
-            const submitted = R.takeSubmitted();
-            R.feed(te.encode("\x1b[A")); // Up recalls the submitted line
-            const { buffer: recalled } = R.inputState();
+        const result = await page.evaluate(async () => {
+            const encoder = new TextEncoder();
+            const { repl } = window;
+            const typed = await repl.feed(encoder.encode("1 + 2"));
+            await repl.feed(encoder.encode("\x7f")); // Backspace -> "1 + "
+            const { buffer: edited } = await repl.feed(encoder.encode("3")); // -> "1 + 3"
+            const { cursor } = await repl.feed(encoder.encode("\x1b[D\x1b[D")); // Left twice -> 3
+            const { cursor: atEnd } = await repl.feed(encoder.encode("\x1b[F")); // End -> cursor 5
+            await repl.feed(encoder.encode("\r")); // submit "1 + 3"
+            const submitted = await repl.takeSubmitted();
+            await repl.feed(encoder.encode("\x1b[A")); // Up recalls the submitted line
+            const { buffer: recalled } = await repl.inputState();
             return { typed, edited, cursor, atEnd, submitted, recalled };
         });
-        assert.equal(r.typed.buffer, "1 + 2");
-        assert.equal(r.typed.cursor, 5);
-        assert.equal(r.edited, "1 + 3");
-        assert.equal(r.cursor, 3);
-        assert.equal(r.atEnd, 5);
-        assert.equal(r.submitted, "1 + 3");
-        assert.equal(r.recalled, "1 + 3");
+        assert.equal(result.typed.buffer, "1 + 2");
+        assert.equal(result.typed.cursor, 5);
+        assert.equal(result.edited, "1 + 3");
+        assert.equal(result.cursor, 3);
+        assert.equal(result.atEnd, 5);
+        assert.equal(result.submitted, "1 + 3");
+        assert.equal(result.recalled, "1 + 3");
     });
 
     await test("recognises :clear and reports unknown commands", async () => {
-        assert.equal((await page.evaluate(() => window.repl.evalLine(":clear"))).trim(), "");
-        assert.match(await page.evaluate(() => window.repl.evalLine(":help")), /:clear/);
-        assert.match(await page.evaluate(() => window.repl.evalLine(":bogus")), /unknown command: :bogus/);
+        assert.equal((await page.evaluate(async () => window.repl.evalLine(":clear"))).trim(), "");
+        assert.match(await page.evaluate(async () => window.repl.evalLine(":help")), /:clear/);
+        assert.match(await page.evaluate(async () => window.repl.evalLine(":bogus")), /unknown command: :bogus/);
+    });
+
+    await test("dumps the ZIR of an expression with :dump", async () => {
+        const out = await page.evaluate(async () => window.repl.evalLine(":dump 1 + 2"));
+        assert.match(out, /\badd\b/);
+        assert.doesNotMatch(out, /error:/);
     });
 
     await test("previews value and type without touching session state", async () => {
-        const out = await page.evaluate(() => window.repl.preview("40 * 3 - 1"));
+        const out = await page.evaluate(async () => window.repl.preview("40 * 3 - 1"));
         assert.match(out, /\b119\b/);
         assert.match(out, /comptime_int/);
     });
 
-    await test("outlines the ast as a tree and binds zir instructions to it by id", async () => {
-        const out = await page.evaluate(() => window.repl.outline("40 * 3 - 1"));
+    await test("previews in a session of its own, beside the repl's bindings", async () => {
+        const result = await page.evaluate(async () => {
+            const { repl } = window;
+            const declared = await repl.evalLine("const shared: u8 = 1;");
+            const previewed = await repl.preview("const shared: u8 = 2;\nshared");
+            const kept = await repl.evalLine("shared");
+            const previewedAgain = await repl.preview("const shared: u8 = 3;\nshared");
+            return { declared, previewed, kept, previewedAgain };
+        });
+        assert.equal(result.declared, "");
+        assert.match(result.previewed, /[=]> 2\b/);
+        assert.match(result.kept, /\b1\b/);
+        assert.match(result.previewedAgain, /[=]> 3\b/);
+    });
+
+    await test("outlines the ast as a tree and lists zir instructions with their spans", async () => {
+        const out = await page.evaluate(async () => window.repl.outline("40 * 3 - 1"));
         assert.equal(out.source, "40 * 3 - 1");
 
-        // the syntax tree roots at `sub`, with `mul` and the `1` literal as its
-        // children -- `1` belongs to the subtraction, not the multiplication
+        // ? The syntax tree roots at `sub`, with `mul` and the `1` literal as its children:
+        // `1` belongs to the subtraction.
         const [root] = out.ast;
         assert.equal(root.label, "sub");
         assert.equal(out.source.slice(root.lo, root.hi), "40 * 3 - 1");
@@ -158,43 +137,119 @@ await describe("wasm repl", async () => {
         assert.equal(mul.children.length, 2);
         assert.ok(root.children.some((node) => node.label === "number_literal"));
 
-        // the zir comes back as a tree too; its arithmetic points back to those
-        // ast nodes by id, not by overlapping spans
-        assert.ok(out.zir[0].children.length);
-        const zir = flattenZir(out.zir);
-        const zmul = zir.find((node) => node.label === "mul");
-        assert.ok(zmul);
-        assert.equal(zmul.node, mul.id);
-        assert.match(zmul.detail ?? "", /lhs=/);
-        assert.equal(zir.find((node) => node.label === "sub")?.node, root.id);
+        // ? The zir is a flat list in index order, each instruction printed as the compiler
+        // prints it and carrying the span of the node it came from.
+        out.zir.forEach((node, index) => {
+            assert.equal(node.id, index);
+            assert.ok(node.text.startsWith(`%${index} `));
+        });
+        const zirMul = zirTagged(out.zir, "mul");
+        assert.ok(zirMul);
+        assert.deepEqual([zirMul.lo, zirMul.hi], [mul.lo, mul.hi]);
+        const zirSub = zirTagged(out.zir, "sub");
+        assert.deepEqual([zirSub?.lo, zirSub?.hi], [root.lo, root.hi]);
     });
 
     await test("outlines a bare declaration and its zir directly (no expression wrapper)", async () => {
-        const out = await page.evaluate(() => window.repl.outline("const x = 40;"));
+        const out = await page.evaluate(async () => window.repl.outline("const x = 40;"));
         assert.equal(out.ast[0].label, "simple_var_decl");
-        assert.ok(flattenZir(out.zir).some((node) => node.label === "int"));
+        assert.ok(zirTagged(out.zir, "int"));
     });
 
-    await test("outlines a function definition and walks its body zir", async () => {
-        const out = await page.evaluate(() => window.repl.outline("fn f(a: u32) u32 { return a + 1; }"));
+    await test("outlines a function definition and lists its body zir", async () => {
+        const out = await page.evaluate(async () => window.repl.outline("fn f(a: u32) u32 { return a + 1; }"));
         assert.equal(out.ast[0].label, "fn_decl");
-        const zir = flattenZir(out.zir);
-        assert.ok(zir.some((node) => node.label === "func"));
-        assert.ok(zir.some((node) => node.label === "add"));
+        assert.ok(zirTagged(out.zir, "func"));
+        assert.ok(zirTagged(out.zir, "add"));
     });
 
     await test("outlines declarations then a trailing expression as one merged view", async () => {
-        const out = await page.evaluate(() => window.repl.outline("const y = 7;\ny * 2"));
+        const out = await page.evaluate(async () => window.repl.outline("const y = 7;\ny * 2"));
         assert.deepEqual(out.ast.map((node) => node.label), ["simple_var_decl", "mul"]);
-        const zir = flattenZir(out.zir);
-        assert.ok(zir.some((node) => node.label === "int")); // the 7 binding
-        assert.ok(zir.some((node) => node.label === "mul")); // y * 2
+        assert.ok(zirTagged(out.zir, "int")); // the 7 binding
+        assert.ok(zirTagged(out.zir, "mul")); // y * 2
+    });
+
+    await test("lowers each instruction from the one before it, down to the outline's zir", async () => {
+        const source = [
+            "export fn add(a: u32, b: u32) u32 {",
+            "    return a +% b;",
+            "}",
+            "",
+            "const c = add(40, 2);",
+            "",
+            "c"
+        ].join("\n");
+        const { lowered, outlined } = await page.evaluate(async (text) => ({
+            lowered: await window.repl.lower(text),
+            outlined: await window.repl.outline(text)
+        }), source);
+        assert.ok(lowered.ok);
+        assert.deepEqual(lowered.functions.map((fn) => fn.name), ["add"]);
+        const [add] = lowered.functions;
+
+        const addWrap = add.air.find((row) => row.text.includes("add_wrap("));
+        assert.ok(addWrap?.span);
+        assert.equal(source.slice(addWrap.span.lo, addWrap.span.hi), "a +% b");
+        assert.equal(outlined.zir[addWrap.zir ?? -1]?.tag, "addwrap");
+
+        const mirIds = new Set(add.mir.filter((row) => row.air === addWrap.id).map((row) => row.id));
+        assert.ok(mirIds.size > 0);
+        assert.ok(add.assembly.some((row) => row.mir !== null && mirIds.has(row.mir)));
+        assert.ok(add.assembly.some((row) => (/\bret\b/).test(row.text)));
+    });
+
+    await test("pointing at an assembly instruction picks its chain in every stage", async () => {
+        await page.click("#tab-explorer");
+        const colored = "#out-asm .stage-row[class*=span-color]";
+        await page.waitForSelector(colored, { timeout: 120000 });
+        await page.hover(colored);
+        const picked = await page.evaluate(() => ({
+            asm: document.querySelectorAll("#out-asm .on").length,
+            mir: document.querySelectorAll("#out-mir .on").length,
+            air: document.querySelectorAll("#out-air .on").length,
+            zir: document.querySelectorAll("#out-zir .on").length,
+            ast: document.querySelectorAll("#out-ast .on").length,
+            editor: document.querySelectorAll("#editor-backdrop .on").length,
+            ribbons: document.querySelectorAll(".ribbons path.on").length,
+            explained: document.getElementById("explain-source")?.textContent ?? ""
+        }));
+        const { explained, ...counts } = picked;
+        assert.ok(Object.values(counts).every((count) => count > 0), JSON.stringify(picked));
+        assert.ok(explained.length > 0);
+    });
+
+    await test("a picked instruction's note evaluates its live example", async () => {
+        const row = page.locator("#out-air .stage-row", { hasText: "add_wrap" }).first();
+        await row.hover();
+        const note = page.locator("#explain-notes .note", { hasText: "Addition, Wrapping" });
+        await note.waitFor({ timeout: 30000 });
+        const result = note.locator(".note-result");
+        await page.waitForFunction(
+            (shown) => (/\b44\b/).test(shown?.textContent ?? ""),
+            await result.elementHandle(),
+            { timeout: 60000 }
+        );
+        assert.ok(await note.locator("blockquote").count() > 0);
+        assert.ok(await note.locator("a[href*='Air.zig']").count() > 0);
+        assert.ok(await note.locator("h3 strong").count() > 0);
+    });
+
+    await test("an assembly note embeds its manual entry and expands a related note", async () => {
+        const row = page.locator("#out-asm .stage-row", { hasText: "add edi" }).first();
+        await row.hover();
+        const note = page.locator("#explain-notes > .note", { hasText: "Add r32 to r/m32." });
+        await note.waitFor({ timeout: 30000 });
+        const embedded = note.locator(".note-embed .note", { hasText: "Intel SDM" });
+        await embedded.waitFor({ timeout: 30000 });
+        await note.locator("a.note-link", { hasText: "sub" }).first().click();
+        await note.locator(".note h3", { hasText: "Subtract" }).first().waitFor({ timeout: 30000 });
     });
 
     await test("exposes the prompt theme registry with accent and surface palette", async () => {
         const list = await page.evaluate(() => window.repl.themes());
         assert.ok(list.length >= 1);
-        const zig = list.find((t) => t.name === "zig");
+        const zig = list.find((theme) => theme.name === "zig");
         assert.ok(zig);
         assert.deepEqual(zig.accent, { r: 247, g: 164, b: 29 });
         assert.deepEqual(zig.palette.base, { r: 27, g: 26, b: 23 });
@@ -219,84 +274,220 @@ await describe("wasm repl", async () => {
     });
 
     await test("rejects an over-long paste without trapping the module", async () => {
-        const result = await page.evaluate(() => {
-            const huge = "1".repeat(20000); // past the 16 KiB interpreter cap
-            const rejected = window.repl.evalLine(huge);
-            const stillAlive = window.repl.evalLine("1 + 2"); // module survives for the next line
+        const result = await page.evaluate(async () => {
+            const huge = "1".repeat(20000); // past the 16 KiB input buffer
+            const rejected = await window.repl.evalLine(huge);
+            const stillAlive = await window.repl.evalLine("1 + 2"); // module survives for the next line
             return { rejected, stillAlive };
         });
         assert.match(result.rejected, /too long/);
         assert.match(result.stillAlive, /\b3\b/);
     });
 
-    await test("edits and runs a multi-file program from the virtual filesystem", async () => {
-        const result = await page.evaluate(() => {
-            const R = window.repl;
-            R.fs.write("util.zig", "pub fn greet() u32 { return 42; }");
-            R.fs.write("main.zig", "const util = @import(\"util.zig\");\npub fn main() void { @import(\"std\").debug.print(\"got {d}\\n\", .{util.greet()}); }");
-            const files = R.fs.list().map((e) => e.path).sort();
-            const output = R.run("main.zig");
-            R.fs.remove("util.zig");
-            return { files, output, afterRemove: R.fs.list().map((e) => e.path) };
+    await test("stop ends a line that runs forever and starts an empty session", async () => {
+        const result = await page.evaluate(async () => {
+            const { repl } = window;
+            await repl.evalLine("const before: u8 = 1;");
+            const forever = repl.evalLine("blk: { __repl_write_byte(2, 46); while (true) {} break :blk @as(u8, 0); }");
+            await new Promise((resolve) => {
+                setTimeout(resolve, 500);
+            });
+            await repl.stop();
+            const stopped = await forever;
+            const fresh = await repl.evalLine("before");
+            const alive = await repl.evalLine("1 + 2");
+            return { stopped, fresh, alive };
         });
-        assert.deepEqual(result.files, ["main.zig", "util.zig"]);
-        assert.match(result.output, /got 42/);
-        assert.deepEqual(result.afterRemove, ["main.zig"]);
+        assert.match(result.stopped, /stopped/);
+        assert.match(result.fresh, /use of undeclared identifier 'before'/);
+        assert.match(result.alive, /\b3\b/);
     });
 
-    await test("resolves @import across subdirectories in the virtual filesystem", async () => {
-        const output = await page.evaluate(() => {
-            const R = window.repl;
-            R.fs.write("lib/math.zig", "pub fn square(x: u32) u32 { return x * x; }");
-            R.fs.write("app.zig", "const math = @import(\"lib/math.zig\");\npub fn main() void { @import(\"std\").debug.print(\"sq {d}\\n\", .{math.square(7)}); }");
-            const out = R.run("app.zig");
-            R.fs.remove("lib/math.zig");
-            R.fs.remove("app.zig");
+    await test("serves HTTP requests from a running program through the service worker", async () => {
+        const result = await page.evaluate(async () => {
+            const { fs, run, stopProgram } = window.repl;
+            fs.write("http.zig", [
+                "const std = @import(\"std\");",
+                "",
+                "pub fn main(init: std.process.Init) !void {",
+                "    const io = init.io;",
+                "    var server: std.Io.net.Server = .{",
+                "        .socket = .{ .handle = 6, .address = .{ .ip4 = .unspecified(0) } },",
+                "        .options = {},",
+                "    };",
+                "    while (true) {",
+                "        const stream = try server.accept(io);",
+                "        defer stream.close(io);",
+                "        var read_buffer: [4096]u8 = undefined;",
+                "        var write_buffer: [4096]u8 = undefined;",
+                "        var reader = stream.reader(io, &read_buffer);",
+                "        var writer = stream.writer(io, &write_buffer);",
+                "        var http: std.http.Server = .init(&reader.interface, &writer.interface);",
+                "        var request = try http.receiveHead();",
+                "        var body: [256]u8 = undefined;",
+                "        const text = try std.fmt.bufPrint(&body, \"hello {s}\\n\", .{request.head.target});",
+                "        try request.respond(text, .{ .keep_alive = false });",
+                "        try stream.shutdown(io, .both);",
+                "    }",
+                "}"
+            ].join("\n"));
+            let started!: (value: unknown) => void;
+            const ready = new Promise((resolve) => {
+                started = resolve;
+            });
+            let listens = 0;
+            const finished = run("http.zig", {
+                onStart() {
+                    started(undefined);
+                },
+                onListen() {
+                    listens += 1;
+                }
+            });
+            // ? A program that fails to compile never starts; its run settles with the error.
+            const outcome = await Promise.race([ready.then(() => null), finished]);
+            if (outcome !== null) return { isolated: crossOriginIsolated, code: 0, firstBody: outcome, secondBody: "", status: "", listens };
+            const first = await fetch("./serve/hello?name=zig");
+            const second = await fetch("./serve/again");
+            const firstBody = await first.text();
+            const secondBody = await second.text();
+            stopProgram();
+            const status = await finished;
+            fs.remove("http.zig");
+            return { isolated: crossOriginIsolated, code: first.status, firstBody, secondBody, status, listens };
+        });
+        assert.ok(result.isolated);
+        assert.equal(result.code, 200);
+        assert.equal(result.listens, 1);
+        assert.equal(result.firstBody, "hello /hello?name=zig\n");
+        assert.equal(result.secondBody, "hello /again\n");
+        assert.match(result.status, /\[stopped\]/);
+    });
+
+    await test("stopProgram ends a program that never exits", async () => {
+        const result = await page.evaluate(async () => {
+            const { fs, run, stopProgram } = window.repl;
+            fs.write("spin.zig", [
+                "pub fn main() void {",
+                "    @import(\"std\").debug.print(\"spinning\\n\", .{});",
+                "    while (true) {}",
+                "}"
+            ].join("\n"));
+            let streamed = "";
+            let listens = 0;
+            // ? Method syntax: the test runner's transform would wrap a named arrow function in a
+            // helper that only exists outside the page.
+            const finished = run("spin.zig", {
+                onStart() {
+                    setTimeout(stopProgram, 1000);
+                },
+                onListen() {
+                    listens += 1;
+                },
+                onOutput(text) {
+                    streamed += text;
+                }
+            });
+            const status = await finished;
+            fs.remove("spin.zig");
+            return { streamed, status, listens };
+        });
+        assert.match(result.streamed, /spinning/);
+        assert.equal(result.listens, 0);
+        assert.match(result.status, /\[stopped\]/);
+    });
+
+    await test("edits and runs a multi-file program from the environment's files", async () => {
+        const result = await page.evaluate(async () => {
+            const { fs, run } = window.repl;
+            fs.write("util.zig", "pub fn greet() u32 { return 42; }");
+            fs.write("main.zig", [
+                "const util = @import(\"util.zig\");",
+                "pub fn main() void { @import(\"std\").debug.print(\"got {d}\\n\", .{util.greet()}); }"
+            ].join("\n"));
+            const files = fs.list().map((entry) => entry.path).sort();
+            const output = await run("main.zig");
+            fs.remove("util.zig");
+            return { files, output, afterRemove: fs.list().map((entry) => entry.path).sort() };
+        });
+        assert.deepEqual(result.files, ["main.zig", "serve.zig", "util.zig"]);
+        assert.match(result.output, /got 42/);
+        assert.deepEqual(result.afterRemove, ["main.zig", "serve.zig"]);
+    });
+
+    await test("resolves @import across subdirectories in the environment", async () => {
+        const output = await page.evaluate(async () => {
+            const { fs, run } = window.repl;
+            fs.write("lib/math.zig", "pub fn square(x: u32) u32 { return x * x; }");
+            fs.write("app.zig", [
+                "const math = @import(\"lib/math.zig\");",
+                "pub fn main() void { @import(\"std\").debug.print(\"sq {d}\\n\", .{math.square(7)}); }"
+            ].join("\n"));
+            const out = await run("app.zig");
+            fs.remove("lib");
+            fs.remove("app.zig");
             return out;
         });
         assert.match(output, /sq 49/);
     });
 
     await test("runs a juicy main that writes to stdout through init.io", async () => {
-        const output = await page.evaluate(() => {
-            const R = window.repl;
-            const src = [
-                'const std = @import("std");',
+        const output = await page.evaluate(async () => {
+            const { fs, run } = window.repl;
+            const source = [
+                "const std = @import(\"std\");",
                 "pub fn main(init: std.process.Init) !void {",
                 "    var buf: [256]u8 = undefined;",
                 "    var fw = std.Io.File.stdout().writer(init.io, &buf);",
-                '    try fw.interface.print("belong to us ({d})", .{42});',
+                "    try fw.interface.print(\"belong to us ({d})\", .{42});",
                 "    try fw.interface.flush();",
-                "}",
+                "}"
             ].join("\n");
-            R.fs.write("juicy.zig", src);
-            const out = R.run("juicy.zig");
-            R.fs.remove("juicy.zig");
+            fs.write("juicy.zig", source);
+            const out = await run("juicy.zig");
+            fs.remove("juicy.zig");
             return out;
         });
         assert.match(output, /belong to us \(42\)/);
     });
 
     await test("resolves relative @import against the importing file's directory", async () => {
-        const output = await page.evaluate(() => {
-            const R = window.repl;
-            R.fs.write("top.zig", "pub const w = 10;");
-            R.fs.write("lib/b.zig", "pub const v = 5;");
-            R.fs.write("lib/a.zig", "const b = @import(\"b.zig\");\nconst top = @import(\"../top.zig\");\npub fn main() void { @import(\"std\").debug.print(\"sum {d}\\n\", .{b.v + top.w}); }");
-            const out = R.run("lib/a.zig");
-            for (const f of ["top.zig", "lib/b.zig", "lib/a.zig"]) R.fs.remove(f);
+        const output = await page.evaluate(async () => {
+            const { fs, run } = window.repl;
+            fs.write("top.zig", "pub const w = 10;");
+            fs.write("lib/b.zig", "pub const v = 5;");
+            fs.write("lib/a.zig", [
+                "const b = @import(\"b.zig\");",
+                "const top = @import(\"../top.zig\");",
+                "pub fn main() void { @import(\"std\").debug.print(\"sum {d}\\n\", .{b.v + top.w}); }"
+            ].join("\n"));
+            const out = await run("lib/a.zig");
+            fs.remove("top.zig");
+            fs.remove("lib");
             return out;
         });
         assert.match(output, /sum 15/);
     });
 
+    await test("reports a program's compile error from run", async () => {
+        const output = await page.evaluate(async () => {
+            const { fs, run } = window.repl;
+            fs.write("bad.zig", "pub fn main() void { const x: u8 = 300; _ = x; }");
+            const out = await run("bad.zig");
+            fs.remove("bad.zig");
+            return out;
+        });
+        assert.match(output, /error: type 'u8' cannot represent integer value '300'/);
+    });
+
     await test("writes and reads an empty file without a memory error", async () => {
         const result = await page.evaluate(() => {
-            window.repl.fs.write("empty.zig", "");
-            const empty = window.repl.fs.read("empty.zig");
-            window.repl.fs.write("empty.zig", "pub const x = 1;");
-            const filled = window.repl.fs.read("empty.zig");
-            window.repl.fs.remove("empty.zig");
+            const { fs } = window.repl;
+            fs.write("empty.zig", "");
+            const empty = fs.read("empty.zig");
+            fs.write("empty.zig", "pub const x = 1;");
+            const filled = fs.read("empty.zig");
+            fs.remove("empty.zig");
             return { empty, filled };
         });
         assert.equal(result.empty, "");
@@ -305,17 +496,17 @@ await describe("wasm repl", async () => {
 
     await test("tracks an empty directory and moves or drops a whole subtree", async () => {
         const result = await page.evaluate(() => {
-            const R = window.repl;
-            R.fs.mkdir("gamma");
-            const madeEmpty = R.fs.list().find((e) => e.path === "gamma");
-            R.fs.write("alpha/a.zig", "pub const a = 1;");
-            R.fs.write("alpha/nested/b.zig", "pub const b = 2;");
-            R.fs.rename("alpha", "beta");
-            const movedFile = R.fs.read("beta/nested/b.zig");
-            const alphaGone = R.fs.list().every((e) => !e.path.startsWith("alpha"));
-            R.fs.remove("beta");
-            const betaGone = R.fs.list().every((e) => !e.path.startsWith("beta"));
-            R.fs.remove("gamma");
+            const { fs } = window.repl;
+            fs.mkdir("gamma");
+            const madeEmpty = fs.list().find((entry) => entry.path === "gamma");
+            fs.write("alpha/a.zig", "pub const a = 1;");
+            fs.write("alpha/nested/b.zig", "pub const b = 2;");
+            fs.rename("alpha", "beta");
+            const movedFile = fs.read("beta/nested/b.zig");
+            const alphaGone = fs.list().every((entry) => !entry.path.startsWith("alpha"));
+            fs.remove("beta");
+            const betaGone = fs.list().every((entry) => !entry.path.startsWith("beta"));
+            fs.remove("gamma");
             return { kind: madeEmpty?.kind, movedFile, alphaGone, betaGone };
         });
         assert.equal(result.kind, "directory");
