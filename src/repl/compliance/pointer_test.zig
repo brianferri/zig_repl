@@ -92,78 +92,79 @@ test "compliance: @sizeOf matches the host target ABI" {
         .{ .src = &.{"@sizeOf(usize)"}, .want = compliance.want(@sizeOf(usize)) },
         .{ .src = &.{"@sizeOf(comptime_int)"}, .reject = true },
         .{ .src = &.{"@sizeOf(noreturn)"}, .reject = true },
-        .{ .src = &.{"@sizeOf(packed struct(u16) { a: u8, b: u8 })"}, .want = compliance.want(@sizeOf(packed struct(u16) { a: u8, b: u8 })) },
-        .{ .src = &.{"@sizeOf(packed union { a: u8, b: u8 })"}, .want = compliance.want(@sizeOf(packed union { a: u8, b: u8 })) },
+        .{ .src = &.{"@sizeOf(bitpack struct(u16) { a: u8, b: u8 })"}, .want = compliance.want(@sizeOf(bitpack struct(u16) { a: u8, b: u8 })) },
+        .{ .src = &.{"@sizeOf(bitpack union { a: u8, b: u8 })"}, .want = compliance.want(@sizeOf(bitpack union { a: u8, b: u8 })) },
     });
 }
 
-test "compliance: a packed struct value round-trips through @bitCast" {
+test "compliance: a bitpack struct value round-trips through @bitCast" {
     try compliance.check(a, &.{
         .{
-            .src = &.{"@as(u8, @bitCast(@as(packed struct(u8) { a: u4, b: u4 }, @bitCast(@as(u8, 0x21)))))"},
-            .want = compliance.want(@as(u8, @bitCast(@as(packed struct(u8) { a: u4, b: u4 }, @bitCast(@as(u8, 0x21)))))),
+            .src = &.{"@as(u8, @bitCast(@as(bitpack struct(u8) { a: u4, b: u4 }, @bitCast(@as(u8, 0x21)))))"},
+            .want = compliance.want(@as(u8, @bitCast(@as(bitpack struct(u8) { a: u4, b: u4 }, @bitCast(@as(u8, 0x21)))))),
         },
     });
 }
 
-test "compliance: @as to a named packed struct resolves its layout without clobbering the ref cache" {
-    // Referencing a named `packed struct(T)` as `@as`'s dest resolves its explicit backing-int body in
-    // the decl's own ZIR; that nested evaluation must not clobber the caller's cached instruction results.
+test "compliance: @as to a named bitpack struct resolves its layout without clobbering the ref cache" {
+    // ? Referencing a named `bitpack struct(T)` as `@as`'s dest resolves its explicit
+    // backing-int body in the decl's own ZIR; that nested evaluation must leave the caller's
+    // cached instruction results intact.
     try compliance.check(a, &.{
         .{
-            .src = &.{ "const S = packed struct(u8) { a: u4, b: u4 };", "@as(u8, @bitCast(@as(S, @bitCast(@as(u8, 0x21)))))" },
-            .want = compliance.want(@as(u8, @bitCast(@as(packed struct(u8) { a: u4, b: u4 }, @bitCast(@as(u8, 0x21)))))),
+            .src = &.{ "const S = bitpack struct(u8) { a: u4, b: u4 };", "@as(u8, @bitCast(@as(S, @bitCast(@as(u8, 0x21)))))" },
+            .want = compliance.want(@as(u8, @bitCast(@as(bitpack struct(u8) { a: u4, b: u4 }, @bitCast(@as(u8, 0x21)))))),
         },
         .{
-            .src = &.{ "const S = packed struct(u8) { a: u4, b: u4 };", "@as(S, @bitCast(@as(u8, 0x21))).a" },
-            .want = compliance.want(@as(packed struct(u8) { a: u4, b: u4 }, @bitCast(@as(u8, 0x21))).a),
+            .src = &.{ "const S = bitpack struct(u8) { a: u4, b: u4 };", "@as(S, @bitCast(@as(u8, 0x21))).a" },
+            .want = compliance.want(@as(bitpack struct(u8) { a: u4, b: u4 }, @bitCast(@as(u8, 0x21))).a),
         },
     });
 }
 
-test "compliance: a packed struct literal packs fields into the backing int" {
+test "compliance: a bitpack struct literal packs fields into the backing int" {
     try compliance.check(a, &.{
-        .{ .src = &.{"blk: { const x: packed struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 }; break :blk x.a; }"}, .want = compliance.want(blk: {
-            const x: packed struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 };
+        .{ .src = &.{"blk: { const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 }; break :blk x.a; }"}, .want = compliance.want(blk: {
+            const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 };
             break :blk x.a;
         }) },
-        .{ .src = &.{"blk: { const x: packed struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 }; break :blk x.b; }"}, .want = compliance.want(blk: {
-            const x: packed struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 };
+        .{ .src = &.{"blk: { const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 }; break :blk x.b; }"}, .want = compliance.want(blk: {
+            const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 };
             break :blk x.b;
         }) },
         .{
-            .src = &.{"@as(u8, @bitCast(@as(packed struct(u8) { a: u4, b: u4 }, .{ .a = 1, .b = 2 })))"},
-            .want = compliance.want(@as(u8, @bitCast(@as(packed struct(u8) { a: u4, b: u4 }, .{ .a = 1, .b = 2 })))),
+            .src = &.{"@as(u8, @bitCast(@as(bitpack struct(u8) { a: u4, b: u4 }, .{ .a = 1, .b = 2 })))"},
+            .want = compliance.want(@as(u8, @bitCast(@as(bitpack struct(u8) { a: u4, b: u4 }, .{ .a = 1, .b = 2 })))),
         },
     });
 }
 
-test "compliance: a packed union literal bitcasts its field into the backing int" {
+test "compliance: a bitpack union literal bitcasts its field into the backing int" {
     try compliance.check(a, &.{
         .{
-            .src = &.{"@as(u8, @bitCast(@as(packed union { a: u8, b: u8 }, .{ .a = 0x21 })))"},
-            .want = compliance.want(@as(u8, @bitCast(@as(packed union { a: u8, b: u8 }, .{ .a = 0x21 })))),
+            .src = &.{"@as(u8, @bitCast(@as(bitpack union { a: u8, b: u8 }, .{ .a = 0x21 })))"},
+            .want = compliance.want(@as(u8, @bitCast(@as(bitpack union { a: u8, b: u8 }, .{ .a = 0x21 })))),
         },
     });
 }
 
-test "compliance: @unionInit on a packed union bitcasts the field into the backing int" {
+test "compliance: @unionInit on a bitpack union bitcasts the field into the backing int" {
     try compliance.check(a, &.{
         .{
-            .src = &.{"@as(u8, @bitCast(@unionInit(packed union { a: u8, b: u8 }, \"a\", 0x21)))"},
-            .want = compliance.want(@as(u8, @bitCast(@unionInit(packed union { a: u8, b: u8 }, "a", 0x21)))),
+            .src = &.{"@as(u8, @bitCast(@unionInit(bitpack union { a: u8, b: u8 }, \"a\", 0x21)))"},
+            .want = compliance.want(@as(u8, @bitCast(@unionInit(bitpack union { a: u8, b: u8 }, "a", 0x21)))),
         },
     });
 }
 
-test "compliance: packed struct field access extracts the field bits" {
+test "compliance: bitpack struct field access extracts the field bits" {
     try compliance.check(a, &.{
-        .{ .src = &.{"blk: { const x: packed struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21)); break :blk x.a; }"}, .want = compliance.want(blk: {
-            const x: packed struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21));
+        .{ .src = &.{"blk: { const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21)); break :blk x.a; }"}, .want = compliance.want(blk: {
+            const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21));
             break :blk x.a;
         }) },
-        .{ .src = &.{"blk: { const x: packed struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21)); break :blk x.b; }"}, .want = compliance.want(blk: {
-            const x: packed struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21));
+        .{ .src = &.{"blk: { const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21)); break :blk x.b; }"}, .want = compliance.want(blk: {
+            const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21));
             break :blk x.b;
         }) },
     });
@@ -198,7 +199,7 @@ test "compliance: &decl carries the binding's constness and alignment" {
 }
 
 test "compliance: @intFromPtr honors the pointer's alignment" {
-    // The REPL's address is synthetic, so it never equals a `zig run` address; pin the
+    // ? The REPL's address is synthetic, so it never equals a `zig run` address; pin the
     // alignment and pointer-identity invariants.
     try compliance.check(a, &.{
         .{ .src = &.{ "var x: u32 align(8) = 5;", "@intFromPtr(&x) % 8" }, .rendered = "0" },
@@ -334,7 +335,7 @@ test "compliance: pointer equality compares base and offset" {
             const pb: [*]const u8 = &b;
             break :blk pa == pb;
         }) },
-        // std.mem.eql (and the family built on it) hinges on `a.ptr == b.ptr`.
+        // ? std.mem.eql (and the family built on it) hinges on `a.ptr == b.ptr`.
         .{ .src = &.{ "const std = @import(\"std\");", "std.mem.eql(u8, \"foo\", \"foo\")" }, .want = compliance.want(std.mem.eql(u8, "foo", "foo")) },
         .{ .src = &.{ "const std = @import(\"std\");", "std.mem.indexOf(u8, \"hello world\", \"world\").?" }, .want = compliance.want(std.mem.indexOf(u8, "hello world", "world").?) },
     });
@@ -375,8 +376,8 @@ test "compliance: the C-pointer coercion family" {
             break :blk c != null;
         }) },
         .{ .src = &.{"blk: { const a2 = [_]u8{ 1, 2 }; const c: [*c]const u8 = &a2; const m: [*]u8 = c; break :blk m[0]; }"}, .reject = true },
-        // An undefined value does not excuse a const-discarding pointer coercion; only the bare `undefined`
-        // literal coerces freely. A concretely-typed undefined still fails the const check.
+        // ? An undefined value still has to pass a pointer coercion's const check: only the bare
+        // `undefined` literal coerces freely, and a concretely-typed undefined fails it.
         .{ .src = &.{"blk: { const c: [*c]const u8 = undefined; const m: [*]u8 = c; break :blk m[0]; }"}, .reject = true },
     });
 }
