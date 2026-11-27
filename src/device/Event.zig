@@ -38,7 +38,7 @@ pub const Key = struct {
     }
 };
 
-pub const Modifiers = packed struct(u8) {
+pub const Modifiers = bitpack struct(u8) {
     shift: bool = false,
     alt: bool = false,
     ctrl: bool = false,
