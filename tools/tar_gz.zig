@@ -25,7 +25,7 @@ pub fn main(init: std.process.Init) !void {
     var tar_writer: std.tar.Writer = .{ .underlying_writer = &tar_buf.writer };
 
     var walker = try src.walk(gpa);
-    defer walker.deinit();
+    defer walker.deinit(io);
     while (try walker.next(io)) |entry| {
         if (entry.kind != .file) continue;
         const data = try src.readFileAlloc(io, entry.path, gpa, max_file_bytes);
