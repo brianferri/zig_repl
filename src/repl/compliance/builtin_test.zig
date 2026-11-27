@@ -9,7 +9,7 @@ test "compliance: @typeName and @errorName produce string values" {
         .{ .src = &.{"@typeName(?u8).*"}, .rendered = "\"?u8\".*" },
         .{ .src = &.{"@typeName([*:0]u8).*"}, .rendered = "\"[*:0]u8\".*" },
         .{ .src = &.{"@typeName([:0]u8).*"}, .rendered = "\"[:0]u8\".*" },
-        // A non-integer array sentinel renders as its value, not "?".
+        // ? A non-integer array sentinel renders as its value, not "?".
         .{ .src = &.{"@typeName([2:true]bool).*"}, .rendered = "\"[2:true]bool\".*" },
         .{ .src = &.{"@typeName(u32)[1]"}, .want = compliance.want(@typeName(u32)[1]) },
         .{ .src = &.{"@errorName(error.Foo).*"}, .rendered = "\"Foo\".*" },
@@ -17,7 +17,7 @@ test "compliance: @typeName and @errorName produce string values" {
     });
 }
 
-test "compliance: @backingInt and @fromBackingInt round-trip enums and packed structs" {
+test "compliance: @backingInt and @fromBackingInt round-trip enums and bitpack structs" {
     try compliance.check(a, &.{
         .{ .src = &.{"blk: { const E = enum(u8) { a, b = 5 }; break :blk @backingInt(E.b); }"}, .want = compliance.want(blk: {
             const E = enum(u8) { a, b = 5 };
@@ -27,12 +27,12 @@ test "compliance: @backingInt and @fromBackingInt round-trip enums and packed st
             const E = enum(u8) { a, b = 5 };
             break :blk @as(E, @fromBackingInt(5)) == E.b;
         }) },
-        .{ .src = &.{"blk: { const PS = packed struct(u8) { lo: u4, hi: u4 }; break :blk @backingInt(PS{ .lo = 1, .hi = 2 }); }"}, .want = compliance.want(blk: {
-            const PS = packed struct(u8) { lo: u4, hi: u4 };
+        .{ .src = &.{"blk: { const PS = bitpack struct(u8) { lo: u4, hi: u4 }; break :blk @backingInt(PS{ .lo = 1, .hi = 2 }); }"}, .want = compliance.want(blk: {
+            const PS = bitpack struct(u8) { lo: u4, hi: u4 };
             break :blk @backingInt(PS{ .lo = 1, .hi = 2 });
         }) },
-        .{ .src = &.{"blk: { const PS = packed struct(u8) { lo: u4, hi: u4 }; break :blk @as(PS, @fromBackingInt(0x21)).hi; }"}, .want = compliance.want(blk: {
-            const PS = packed struct(u8) { lo: u4, hi: u4 };
+        .{ .src = &.{"blk: { const PS = bitpack struct(u8) { lo: u4, hi: u4 }; break :blk @as(PS, @fromBackingInt(0x21)).hi; }"}, .want = compliance.want(blk: {
+            const PS = bitpack struct(u8) { lo: u4, hi: u4 };
             break :blk @as(PS, @fromBackingInt(0x21)).hi;
         }) },
         .{ .src = &.{"blk: { const S = struct { x: u8 }; break :blk @backingInt(S{ .x = 1 }); }"}, .reject = true },
@@ -71,8 +71,9 @@ test "compliance: @inComptime is true in the always-comptime REPL" {
     });
 }
 
-test "compliance: @returnAddress folds to zero" {
+// A line is a container-level initializer, which has no function to return from.
+test "compliance: @returnAddress outside a function is rejected" {
     try compliance.check(a, &.{
-        .{ .src = &.{"@returnAddress()"}, .want = compliance.want(@returnAddress()) },
+        .{ .src = &.{"@returnAddress()"}, .reject = true },
     });
 }
