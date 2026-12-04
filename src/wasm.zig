@@ -78,10 +78,17 @@ export fn replResultLen() usize {
 /// Stands up the REPL's and the explorer's sessions against the WASI preopens. Returns false if the
 /// compiler fails to come up (a missing or unreadable standard library). Idempotent.
 export fn replInit() bool {
+    result_len = 0;
     if (session != null) return true;
 
-    const repl_session = Session.init(gpa, zig_lib, cache_dir, session_dir) catch return false;
-    explorer = Session.init(gpa, zig_lib, cache_dir, explorer_dir) catch {
+    var writer = std.Io.Writer.fixed(&result_buffer);
+    defer result_len = writer.end;
+    const repl_session = Session.init(gpa, zig_lib, cache_dir, session_dir) catch |err| {
+        writer.print("the session failed to start: {t}\n", .{err}) catch {};
+        return false;
+    };
+    explorer = Session.init(gpa, zig_lib, cache_dir, explorer_dir) catch |err| {
+        writer.print("the explorer's session failed to start: {t}\n", .{err}) catch {};
         repl_session.deinit();
         return false;
     };

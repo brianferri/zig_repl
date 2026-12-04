@@ -144,7 +144,7 @@ async function boot(module, files, directories) {
     });
     wasm = /** @type {Exports} */ (/** @type {unknown} */ (instance.exports));
     wasi.setMemory(wasm.memory);
-    if (wasm.replInit() === 0) throw new Error("the compiler failed to initialize");
+    if (wasm.replInit() === 0) throw new Error(result().trim());
 }
 
 /**
