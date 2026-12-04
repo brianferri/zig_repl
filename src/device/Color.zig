@@ -1,4 +1,5 @@
-//! Terminal color capability, resolved at init via `fromEnv`; `detect` takes the environment strings as arguments.
+//! Terminal color capability, resolved at init via `fromEnv`; `detect` takes
+//! the environment strings as arguments.
 
 const std = @import("std");
 
@@ -20,9 +21,11 @@ pub fn detect(no_color: bool, colorterm: ?[]const u8, term: ?[]const u8) ColorLe
     return .basic;
 }
 
-/// A present, non-empty `NO_COLOR` disables color (per the no-color.org spec).
+/// The level the environment asks for: `NO_COLOR` disables color as the compiler reads it (see
+/// `std.zig.Color.settingFromEnvironment`), and otherwise `COLORTERM` and `TERM` pick the tier. A
+/// `Terminal` always writes to a terminal, so `CLICOLOR_FORCE` and the default agree.
 pub fn fromEnv(environ: *const std.process.Environ.Map) ColorLevel {
-    const no_color = if (environ.get("NO_COLOR")) |v| v.len != 0 else false;
+    const no_color = std.zig.Color.settingFromEnvironment(environ) == .off;
     return detect(no_color, environ.get("COLORTERM"), environ.get("TERM"));
 }
 

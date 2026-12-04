@@ -1,5 +1,5 @@
-//! Canonical input event surface. Each protocol parser normalises its wire encoding into one of these, so
-//! consumers need not branch on protocol identity.
+//! Canonical input event surface. Each protocol parser normalises its wire encoding into one of
+//! these, so consumers need not branch on protocol identity.
 
 const std = @import("std");
 
@@ -8,7 +8,7 @@ pub const Event = union(enum) {
     /// Emitted only when a protocol's release-reporting mode is negotiated.
     key_release: Key,
     key_repeat: Key,
-    /// Points into the parser's scratch buffer; copy if it outlives the next parse call.
+    /// The pasted bytes as the device received them. Valid until the device's next read.
     paste: []const u8,
     resize: WindowSize,
     /// `CSI I` -- requires DECSET 1004.
@@ -19,7 +19,7 @@ pub const Event = union(enum) {
 };
 
 /// Values above the Unicode max map to U+FFFD so malformed wire input still
-/// yields a key event instead of tripping an unreachable (fuzz-safety).
+/// yields a key event (fuzz-safety).
 pub fn clampCodepoint(raw: u32) u21 {
     if (raw > 0x10ffff) return 0xfffd;
     return @intCast(raw);
@@ -30,12 +30,6 @@ pub const Key = struct {
     /// typed codepoint directly.
     codepoint: u21,
     modifiers: Modifiers = .{},
-
-    pub fn eql(a: Key, b: Key) bool {
-        if (a.codepoint != b.codepoint) return false;
-        if (!std.meta.eql(a.modifiers, b.modifiers)) return false;
-        return true;
-    }
 };
 
 pub const Modifiers = bitpack struct(u8) {
@@ -101,7 +95,7 @@ pub const key = struct {
     pub const f12: u21 = 0xe01f;
 };
 
-test "Modifiers.fromParam: 1 (no mods) decodes empty" {
+test "Modifiers.fromParam: 1 (unmodified) decodes empty" {
     const m = Modifiers.fromParam(1);
     try std.testing.expect(!m.any());
 }
@@ -124,16 +118,4 @@ test "Modifiers.fromParam: 6 (shift+ctrl) decodes both" {
 test "Modifiers.fromParam: 0 (absent) decodes empty" {
     const m = Modifiers.fromParam(0);
     try std.testing.expect(!m.any());
-}
-
-test "Key.eql: same fields compare equal" {
-    const a: Key = .{ .codepoint = 'a', .modifiers = .{ .shift = true } };
-    const b: Key = .{ .codepoint = 'a', .modifiers = .{ .shift = true } };
-    try std.testing.expect(a.eql(b));
-}
-
-test "Key.eql: different codepoint not equal" {
-    const a: Key = .{ .codepoint = 'a' };
-    const b: Key = .{ .codepoint = 'b' };
-    try std.testing.expect(!a.eql(b));
 }

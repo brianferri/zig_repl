@@ -1,5 +1,5 @@
-//! Input-device interface the `LineEditor` drives, modelled on `std.Io.Reader`. The editor reads only this
-//! interface, so any frontend supplies its own source.
+//! Input-device interface the `LineEditor` drives, modelled on `std.Io.Reader`. The editor reads
+//! only this interface, so any frontend supplies its own source.
 
 const std = @import("std");
 const assert = std.debug.assert;
