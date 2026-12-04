@@ -16,66 +16,20 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     repl_options.addOptionPathUntracked("cache_dir", std.Build.LazyPath.cache_root.path(b, "repl-session"));
 
     const compiler = compiler_build.module(b, target, optimize);
-
-    const repl = b.createModule(.{
-        .root_source_file = b.path("src/repl.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "compiler", .module = compiler },
-        },
-    });
-
-    const device = b.createModule(.{
-        .root_source_file = b.path("src/device.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-
-    const terminal = b.createModule(.{
-        .root_source_file = b.path("src/terminal.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "device", .module = device },
-        },
-    });
-
-    const editor = b.createModule(.{
-        .root_source_file = b.path("src/editor.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "device", .module = device },
-        },
-    });
-
-    const drivers = b.createModule(.{
-        .root_source_file = b.path("src/drivers.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "repl", .module = repl },
-            .{ .name = "terminal", .module = terminal },
-            .{ .name = "editor", .module = editor },
-            .{ .name = "device", .module = device },
-        },
-    });
-    // * `:dump`'s test stands up a session against the vendored standard library.
-    drivers.addImport("build_options", repl_options_module);
+    const modules = createModules(b, target, optimize, compiler, repl_options_module);
 
     const exe_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "repl", .module = repl },
-            .{ .name = "drivers", .module = drivers },
+            .{ .name = "repl", .module = modules.repl },
+            .{ .name = "drivers", .module = modules.drivers },
         },
     });
-    if (target.result.os.tag == .windows) exe_module.linkSystemLibrary("kernel32", .{});
     exe_module.addImport("build_options", repl_options_module);
-    exe_module.link_libc = true;
+    // ? A Windows libc imports kernel32, which the REPL avoids; std reaches Windows through ntdll.
+    exe_module.link_libc = target.result.os.tag != .windows;
 
     const exe = b.addExecutable(.{
         .name = "zig_repl",
@@ -84,51 +38,8 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     });
     b.installArtifact(exe);
 
-    const repl_wasm = b.createModule(.{
-        .root_source_file = b.path("src/repl.zig"),
-        .target = wasm_target,
-        .optimize = wasm_optimize,
-        .single_threaded = true,
-        .imports = &.{
-            .{ .name = "compiler", .module = compiler_build.module(b, wasm_target, wasm_optimize) },
-        },
-    });
-    const device_wasm = b.createModule(.{
-        .root_source_file = b.path("src/device.zig"),
-        .target = wasm_target,
-        .optimize = wasm_optimize,
-        .single_threaded = true,
-    });
-    const terminal_wasm = b.createModule(.{
-        .root_source_file = b.path("src/terminal.zig"),
-        .target = wasm_target,
-        .optimize = wasm_optimize,
-        .single_threaded = true,
-        .imports = &.{
-            .{ .name = "device", .module = device_wasm },
-        },
-    });
-    const editor_wasm = b.createModule(.{
-        .root_source_file = b.path("src/editor.zig"),
-        .target = wasm_target,
-        .optimize = wasm_optimize,
-        .single_threaded = true,
-        .imports = &.{
-            .{ .name = "device", .module = device_wasm },
-        },
-    });
-    const drivers_wasm = b.createModule(.{
-        .root_source_file = b.path("src/drivers.zig"),
-        .target = wasm_target,
-        .optimize = wasm_optimize,
-        .single_threaded = true,
-        .imports = &.{
-            .{ .name = "repl", .module = repl_wasm },
-            .{ .name = "terminal", .module = terminal_wasm },
-            .{ .name = "editor", .module = editor_wasm },
-            .{ .name = "device", .module = device_wasm },
-        },
-    });
+    const compiler_wasm = compiler_build.module(b, wasm_target, wasm_optimize);
+    const modules_wasm = createModules(b, wasm_target, wasm_optimize, compiler_wasm, repl_options_module);
 
     const wasm_module = b.createModule(.{
         .root_source_file = b.path("src/wasm.zig"),
@@ -136,8 +47,8 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
         .optimize = wasm_optimize,
         .single_threaded = true,
         .imports = &.{
-            .{ .name = "repl", .module = repl_wasm },
-            .{ .name = "drivers", .module = drivers_wasm },
+            .{ .name = "repl", .module = modules_wasm.repl },
+            .{ .name = "drivers", .module = modules_wasm.drivers },
         },
     });
 
@@ -172,7 +83,7 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
         .install_subdir = "docs",
         .source_dir = b.addObject(.{
             .name = "zig_repl",
-            .root_module = repl,
+            .root_module = modules.repl,
             .zig_lib_dir = zig_dep.path("lib"),
         }).getEmittedDocs(),
     }).step);
@@ -192,43 +103,99 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
         .install_subdir = "web",
     }).step);
 
-    const repl_test_module = b.createModule(.{
+    const test_filters = b.option([]const []const u8, "test-filter", "Skip tests that do not match any filter") orelse &.{};
+    const test_step = b.step("test", "Run unit tests");
+    const test_modules = [_]*std.Build.Module{
+        modules.repl,
+        modules.drivers,
+        exe_module,
+        modules.device,
+        modules.terminal,
+        modules.editor,
+    };
+    for (test_modules) |test_module| {
+        const tests = b.addTest(.{
+            .root_module = test_module,
+            .zig_lib_dir = zig_dep.path("lib"),
+            .filters = test_filters,
+        });
+        test_step.dependOn(&b.addRunArtifact(tests).step);
+    }
+}
+
+/// The REPL's modules and the device, terminal and editor modules its drivers compose, built for
+/// `target` against `compiler`. A wasm target builds them single threaded, as it builds the
+/// compiler (see `build.compiler.module`). `options` is the REPL's `build_options`, which the
+/// tests that stand up a session read the vendored standard library's path from.
+fn createModules(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    compiler: *std.Build.Module,
+    options: *std.Build.Module,
+) struct {
+    repl: *std.Build.Module,
+    device: *std.Build.Module,
+    terminal: *std.Build.Module,
+    editor: *std.Build.Module,
+    drivers: *std.Build.Module,
+} {
+    const single_threaded = target.result.cpu.arch.isWasm();
+
+    const repl = b.createModule(.{
         .root_source_file = b.path("src/repl.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "compiler", .module = compiler }},
+        .single_threaded = single_threaded,
+        .imports = &.{
+            .{ .name = "compiler", .module = compiler },
+            .{ .name = "build_options", .module = options },
+        },
     });
-    repl_test_module.addOptions("build_options", repl_options);
+    const device = b.createModule(.{
+        .root_source_file = b.path("src/device.zig"),
+        .target = target,
+        .optimize = optimize,
+        .single_threaded = single_threaded,
+    });
+    const terminal = b.createModule(.{
+        .root_source_file = b.path("src/terminal.zig"),
+        .target = target,
+        .optimize = optimize,
+        .single_threaded = single_threaded,
+        .imports = &.{
+            .{ .name = "device", .module = device },
+        },
+    });
+    const editor = b.createModule(.{
+        .root_source_file = b.path("src/editor.zig"),
+        .target = target,
+        .optimize = optimize,
+        .single_threaded = single_threaded,
+        .imports = &.{
+            .{ .name = "device", .module = device },
+        },
+    });
+    const drivers = b.createModule(.{
+        .root_source_file = b.path("src/drivers.zig"),
+        .target = target,
+        .optimize = optimize,
+        .single_threaded = single_threaded,
+        .imports = &.{
+            .{ .name = "compiler", .module = compiler },
+            .{ .name = "repl", .module = repl },
+            .{ .name = "terminal", .module = terminal },
+            .{ .name = "editor", .module = editor },
+            .{ .name = "device", .module = device },
+            .{ .name = "build_options", .module = options },
+        },
+    });
 
-    const test_filters = b.option([]const []const u8, "test-filter", "Skip tests that do not match any filter") orelse &.{};
-    const repl_tests = b.addTest(.{
-        .root_module = repl_test_module,
-        .zig_lib_dir = zig_dep.path("lib"),
-        .filters = test_filters,
-    });
-    const drivers_tests = b.addTest(.{
-        .root_module = drivers,
-        .zig_lib_dir = zig_dep.path("lib"),
-    });
-    const exe_tests = b.addTest(.{
-        .root_module = exe_module,
-        .zig_lib_dir = zig_dep.path("lib"),
-    });
-    const device_tests = b.addTest(.{
-        .root_module = device,
-    });
-    const terminal_tests = b.addTest(.{
-        .root_module = terminal,
-    });
-    const editor_tests = b.addTest(.{
-        .root_module = editor,
-    });
-
-    const test_step = b.step("test", "Run unit tests");
-    test_step.dependOn(&b.addRunArtifact(repl_tests).step);
-    test_step.dependOn(&b.addRunArtifact(drivers_tests).step);
-    test_step.dependOn(&b.addRunArtifact(exe_tests).step);
-    test_step.dependOn(&b.addRunArtifact(device_tests).step);
-    test_step.dependOn(&b.addRunArtifact(terminal_tests).step);
-    test_step.dependOn(&b.addRunArtifact(editor_tests).step);
+    return .{
+        .repl = repl,
+        .device = device,
+        .terminal = terminal,
+        .editor = editor,
+        .drivers = drivers,
+    };
 }

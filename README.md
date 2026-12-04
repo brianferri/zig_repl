@@ -2,19 +2,21 @@
 
 An expression-first REPL for Zig.
 
-It evaluates input with a faithful port of the compiler's own semantic
-analysis, so results match what `zig` folds at comptime.
+It evaluates input with the Zig compiler itself, vendored at `src/compiler`, so results match what
+`zig` computes.
 
 ---
 
 ## How it works
 
-Input is parsed by Zig's own parser and lowered to ZIR by
-`std.zig.AstGen`; the same front end the compiler uses.
+A session is one live compilation. Each line is appended to the session's source file and analyzed
+by an incremental update, so later lines see the bindings earlier ones introduced, and a line that
+fails analysis is rolled back out of the file.
 
-Evaluation is a port of the compiler's `Sema`, `InternPool`, `Type`, and `Value`, run comptime-eager:
-every expression folds to a concrete value, with session state persisting across
-lines.
+Analysis folds everything comptime-known. The rest of a line runs as a function body on an
+interpreter over the compiler's AIR, which works on every target the REPL runs on, the browser
+included. The program's memory is the interpreter's own: every access is checked against the
+allocation it reaches, and the result is read back as a compiler value for printing.
 
 ---
 
@@ -27,6 +29,16 @@ zig build test    # compliance and unit tests (--fuzz to drive the coverage-guid
 ```
 
 A hosted build runs in the browser at [brianferri.github.io/zig_repl](https://brianferri.github.io/zig_repl).
+
+A Windows build is tested in a Windows VM that runs in Docker:
+
+```sh
+zig build -Dtarget=x86_64-windows-gnu    # zig_repl.exe -> zig-out/bin
+./dc windows up                          # web viewer on :8006, RDP on :3389, SSH on :2222
+```
+
+The VM sees `zig-out/bin` as its shared folder, and installs the OpenSSH server on its first boot
+(see `docker/compose/windows/oem/install.bat`).
 
 ---
 
@@ -74,22 +86,23 @@ The wasm frontend is three views over the same core:
   each function the x86_64 backend compiles, its **AIR**, **MIR** and
   **assembly**. Every line is colored by the source line it came from, in
   every stage and in the editor, and hovering one highlights the rest, and
-- an **environment** of files, kept in the browser's storage, that compiles a
+- an **environment** of files, stored in the browser's storage, that compiles a
   program through the self-hosted backend and runs it.
 
 The compiler and each program run in their own Web Worker, so a line or a
 program can run for as long as it takes: **stop** ends the compiler's work
 (starting an empty session) and the environment's **Stop** ends the program.
 
-A running program can serve HTTP. The page gives it a listening socket on
-descriptor 6, and the page's service worker hands it every request the same
-browser makes under `./serve/` next to the page, from a tab or from `fetch`;
-requests from outside the browser, such as `curl`, reach the static server
-only. `serve.zig` in a fresh environment shows the pattern: a
-`std.Io.net.Server` on that descriptor, accepting the connections
-`std.http.Server` answers. WASI preview 1 can't create or bind a socket, so the
-program serves on the one the page opens; the vendored standard library accepts,
-reads, writes, shuts down and closes connections on WASI.
+A running program can serve HTTP. It listens on a port with
+`std.Io.net.IpAddress.listen`, and the page's service worker hands it every
+request the same browser makes under `./:<port>/` next to the page, from a tab
+or from `fetch`; requests from outside the browser, such as `curl`, reach the
+static server only. `serve.zig` in a fresh environment shows the pattern: a
+server on port 8080 that accepts each connection and responds with
+`std.http.Server`. WASI preview 1 can't open a socket, so the vendored standard
+library opens, binds and listens on one through
+[WASIX](https://wasix.org/docs/api-reference)'s socket calls, which the page
+provides.
 
 ---
 
