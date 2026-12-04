@@ -1677,10 +1677,7 @@ pub const Interpreter = struct {
 
     /// `airBlock` for a block a call inlined.
     fn airDbgInlineBlock(air: *const Air, inst: Air.Inst.Index) Flow {
-        const ty_pl = air.instructions.items(.data)[@backingInt(inst)].ty_pl;
-        const extra = air.extraData(Air.DbgInlineBlock, ty_pl.payload);
-        const block_body: []const Air.Inst.Index =
-            @ptrCast(air.extra.items[extra.end..][0..extra.data.body_len]);
+        const block_body = air.unwrapDbgBlock(inst).body;
         return .{ .enter = .{ .kind = .{ .block = inst }, .body = block_body } };
     }
 

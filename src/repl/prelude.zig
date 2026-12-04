@@ -15,8 +15,8 @@ pub fn capture(value: anytype) void {
 /// the frame records the interpreter pushes on the program's stack (see `std.debug.StackIterator`).
 pub const debug = struct {
     pub const SelfInfo = struct {
-        /// Holds the description `getModuleName` returns a module's name from, until its next call,
-        /// in memory from `std.debug.getDebugInfoAllocator`, as std's own `SelfInfo` stores its
+        /// The description `getModuleName` returns a module's name from, until its next call, in
+        /// memory from `std.debug.getDebugInfoAllocator`, as std's own `SelfInfo` stores its
         /// modules' names.
         module_text: std.ArrayList(u8) = .empty,
 
@@ -41,33 +41,36 @@ pub const debug = struct {
         ) std.debug.SelfInfoError!void {
             _ = si;
             _ = io;
-            _ = include_inline_callers;
 
-            var location: Location = undefined;
-            var text = try text_arena.alloc(u8, 256);
-            if (!resolveAddress(address, text.ptr, text.len, &location)) {
-                return error.MissingDebugInfo;
-            }
-            const text_len = location.name_len + location.module_len + location.file_len;
-            if (text_len > text.len) {
-                text = try text_arena.alloc(u8, text_len);
-                if (!resolveAddress(address, text.ptr, text.len, &location)) {
-                    return error.MissingDebugInfo;
+            // ? Frame 0 is the innermost function inlined at the address, and the inline callers
+            // follow it out to the function whose code the address is in (see `resolveAddress`).
+            const symbols_before = symbols.items.len;
+            var frame: usize = 0;
+            while (true) : (frame += 1) {
+                var location: Location = undefined;
+                var text = try text_arena.alloc(u8, 256);
+                if (!resolveAddress(address, frame, text.ptr, text.len, &location)) break;
+                const text_len = location.name_len + location.module_len + location.file_len;
+                if (text_len > text.len) {
+                    text = try text_arena.alloc(u8, text_len);
+                    if (!resolveAddress(address, frame, text.ptr, text.len, &location)) break;
                 }
-            }
 
-            const name = text[0..location.name_len];
-            const module_name = text[name.len..][0..location.module_len];
-            const file_name = text[name.len + module_name.len ..][0..location.file_len];
-            try symbols.append(symbol_allocator, .{
-                .name = name,
-                .compile_unit_name = if (module_name.len == 0) null else module_name,
-                .source_location = if (location.line == 0) null else .{
-                    .line = location.line,
-                    .column = location.column,
-                    .file_name = file_name,
-                },
-            });
+                const name = text[0..location.name_len];
+                const module_name = text[name.len..][0..location.module_len];
+                const file_name = text[name.len + module_name.len ..][0..location.file_len];
+                try symbols.append(symbol_allocator, .{
+                    .name = name,
+                    .compile_unit_name = if (module_name.len == 0) null else module_name,
+                    .source_location = if (location.line == 0) null else .{
+                        .line = location.line,
+                        .column = location.column,
+                        .file_name = file_name,
+                    },
+                });
+                if (!include_inline_callers) break;
+            }
+            if (symbols.items.len == symbols_before) return error.MissingDebugInfo;
         }
 
         pub fn getModuleName(
@@ -78,17 +81,21 @@ pub const debug = struct {
             _ = io;
             const gpa = std.debug.getDebugInfoAllocator();
 
+            // ? The module is the one of the function whose code the address is in, the last
+            // frame; counting the frames doesn't write any text.
             var location: Location = undefined;
             try si.module_text.ensureTotalCapacity(gpa, 256);
             var text = si.module_text.allocatedSlice();
-            if (!resolveAddress(address, text.ptr, text.len, &location)) {
+            var frame: usize = 0;
+            while (resolveAddress(address, frame + 1, text.ptr, 0, &location)) frame += 1;
+            if (!resolveAddress(address, frame, text.ptr, text.len, &location)) {
                 return error.MissingDebugInfo;
             }
             const text_len = location.name_len + location.module_len + location.file_len;
             if (text_len > text.len) {
                 try si.module_text.ensureTotalCapacity(gpa, text_len);
                 text = si.module_text.allocatedSlice();
-                if (!resolveAddress(address, text.ptr, text.len, &location)) {
+                if (!resolveAddress(address, frame, text.ptr, text.len, &location)) {
                     return error.MissingDebugInfo;
                 }
             }
@@ -108,9 +115,11 @@ pub const debug = struct {
         }
     };
 
-    /// The interpreter's description of the code address `address` (see `interp.debug`).
+    /// The interpreter's description of frame `frame` at the code address `address`, frame 0 the
+    /// innermost function inlined there (see `interp.debug`).
     extern "interpreter" fn resolveAddress(
         address: usize,
+        frame: usize,
         text: [*]u8,
         text_len: usize,
         location: *Location,

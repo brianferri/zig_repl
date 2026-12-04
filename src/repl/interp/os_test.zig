@@ -118,6 +118,26 @@ test "a stack trace names each running function and its source line" {
     });
 }
 
+test "a stack trace names an inlined function at its line, then its caller at the call" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    try expectOutputContains(&.{
+        std_import,
+        "var n: u32 = 0;",
+        \\inline fn inlined() void {
+        \\    std.debug.dumpCurrentStackTrace(.{ .allow_unsafe_unwind = true });
+        \\}
+        ,
+        "fn caller() void { inlined(); }",
+        "blk: { caller(); break :blk n; }",
+    }, &.{
+        "inlined (root)",
+        "std.debug.dumpCurrentStackTrace",
+        "caller (root)",
+        "fn caller() void { inlined(); }",
+    });
+}
+
 test "std's default panic prints its message and a stack trace, then aborts" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
 

@@ -378,13 +378,13 @@ fn debugOnly(tag: Air.Inst.Tag) bool {
 
 /// A body of an AIR instruction, and the name of the branch it is, for an instruction with more
 /// than one.
-const Body = struct {
+pub const Body = struct {
     label: ?[]const u8,
     insts: []const Air.Inst.Index,
 };
 
 /// The bodies of `inst`, in the order `Air.Print` prints them.
-fn instBodies(
+pub fn instBodies(
     gpa: Allocator,
     air: Air,
     inst: Air.Inst.Index,
