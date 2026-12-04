@@ -560,6 +560,26 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.equal(result.filled, "pub const x = 1;");
     });
 
+    await test("New File with an existing file's name opens that file as it is", async () => {
+        await page.evaluate(() => {
+            window.repl.fs.write("existing.zig", "pub const existing = 1;");
+        });
+        await page.click("[data-view=environment-view]");
+        page.once("dialog", async (dialog) => {
+            await dialog.accept("existing.zig");
+        });
+        await page.click("#file-new");
+        const result = await page.evaluate(() => ({
+            contents: window.repl.fs.read("existing.zig"),
+            editor: (document.getElementById("env-editor") as HTMLTextAreaElement).value
+        }));
+        await page.evaluate(() => {
+            window.repl.fs.remove("existing.zig");
+        });
+        assert.equal(result.contents, "pub const existing = 1;");
+        assert.equal(result.editor, "pub const existing = 1;");
+    });
+
     await test("tracks an empty directory and moves or drops a whole subtree", async () => {
         const result = await page.evaluate(() => {
             const { fs } = window.repl;

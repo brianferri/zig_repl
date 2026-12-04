@@ -629,11 +629,21 @@ function changeFiles(change) {
     return true;
 }
 
-/** @param {string} prefix */
+/**
+ * Creates an empty file at the path the user names. A path that already names something is
+ * reported, and a file there is opened as it is.
+ * @param {string} prefix
+ */
 function newFile(prefix) {
     const path = window.prompt("File path (use / for a directory)", `${prefix}new.zig`);
     if (path === null) return;
     const clean = path.trim();
+    const existing = fs.list().find((entry) => entry.path === clean);
+    if (existing !== undefined) {
+        appendFailure(new Error(`${clean} already exists`));
+        if (existing.kind === "file") selectFile(clean);
+        return;
+    }
     if (!changeFiles(() => fs.write(clean, ""))) return;
     selectFile(clean);
 }
