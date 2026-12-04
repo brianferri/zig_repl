@@ -6,7 +6,7 @@ import { chromium, firefox, webkit } from "playwright";
 
 import type { Browser, BrowserType, Page } from "playwright";
 
-import type { Binding, ZirNode } from "../public/wasm.js";
+import type { Binding, ZirNode } from "../public/repl.js";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 

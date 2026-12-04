@@ -1,6 +1,6 @@
 // A `wasi_snapshot_preview1` host for the browser: the system interface that the Zig compiler,
 // compiled to wasm32-wasi, and the programs it emits run against. Files live in memory, in one
-// tree whose top holds `lib` (the standard library) and `cache` (the compiler's session state).
+// tree whose top contains `lib` (the standard library) and `cache` (the compiler's session state).
 // The guest sees standard input, output and error on descriptors 0, 1 and 2, and three
 // preopened directories on 3, 4 and 5: `/lib`, `/cache`, and `.`, the whole tree.
 //
@@ -524,7 +524,7 @@ export class Wasi {
         if (directory === null || !directory.children.has(name)) return false;
 
         // ? Each directory empties before its own entry goes, so every node below is unlinked;
-        // the stack holds one directory entry per level of the subtree.
+        // the stack has one directory entry per level of the subtree.
         /** @type {Array<[Directory, string]>} */
         const pending = [[directory, name]];
         for (let top = pending.at(-1); top !== undefined; top = pending.at(-1)) {
@@ -600,7 +600,7 @@ export class Wasi {
     }
 
     /**
-     * The directory that holds the last of `names`, walking from the root and creating the
+     * The directory that contains the last of `names`, walking from the root and creating the
      * directories on the way when `create` is set.
      * @param {Array<string>} names - the components of an absolute path.
      * @param {boolean} create
@@ -805,7 +805,7 @@ export class Wasi {
     /**
      * @param {number} address
      * @param {number} length
-     * @returns {boolean} whether linear memory holds the `length` bytes starting at `address`.
+     * @returns {boolean} whether linear memory contains the `length` bytes starting at `address`.
      */
     memoryContains(address, length) {
         assert(this.memory !== null);
@@ -1189,7 +1189,7 @@ export class Wasi {
                         }
                         break;
                     }
-                    // ? A socket holds its connection's whole request, so reading it returns at
+                    // ? A socket has its connection's whole request, so reading it returns at
                     // once: the bytes left, or end of file.
                     let unread = 0;
                     if (node.type === "file") unread = Math.max(node.data.length - offset, 0);
@@ -1438,7 +1438,7 @@ export class Wasi {
         const vectors = this.iovecs(iovs >>> 0, iovsLen >>> 0);
         if (typeof vectors === "number") return vectors;
 
-        // ? A file holds at most `FILE_SIZE_MAX` bytes, so a read from there or past it is empty.
+        // ? A file has at most `FILE_SIZE_MAX` bytes, so a read from there or past it is empty.
         const start = BigInt.asUintN(64, offset);
         const startClamped = Number(start < BigInt(FILE_SIZE_MAX) ? start : BigInt(FILE_SIZE_MAX));
         const read = this.readInto(descriptor.node.data, startClamped, vectors);
@@ -1859,7 +1859,7 @@ export class Wasi {
     }
 
     /**
-     * The tree holds only files and directories, so this returns `INVAL` for every path that
+     * The tree contains only files and directories, so this returns `INVAL` for every path that
      * exists: the error POSIX `readlink` returns for a path that isn't a symbolic link.
      * @param {number} fd
      * @param {number} path
@@ -1933,7 +1933,7 @@ export class Wasi {
     }
 
     /**
-     * Returns `PERM`, the error POSIX `symlink` returns where the filesystem holds only files and
+     * Returns `PERM`, the error POSIX `symlink` returns where the filesystem has only files and
      * directories.
      * @param {number} _oldPath
      * @param {number} _oldPathLen

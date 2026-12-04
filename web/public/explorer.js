@@ -16,9 +16,9 @@ import { ribbonsElement } from "./explorer/ribbons.js";
 import { colorClass, rowElement } from "./explorer/rows.js";
 import { STAGES, buildStages, innermostSpan, nodesAt, spanBounds } from "./explorer/stages.js";
 
-/** @typedef {import("./wasm.js").Binding} Binding */
-/** @typedef {import("./wasm.js").Outline} Outline */
-/** @typedef {import("./wasm.js").LoweredFunction} LoweredFunction */
+/** @typedef {import("./repl.js").Binding} Binding */
+/** @typedef {import("./repl.js").Outline} Outline */
+/** @typedef {import("./repl.js").LoweredFunction} LoweredFunction */
 /** @typedef {import("./explorer/stages.js").StageName} StageName */
 /** @typedef {import("./explorer/stages.js").Stages} Stages */
 /** @typedef {import("./explorer/ribbons.js").Ribbon} Ribbon */

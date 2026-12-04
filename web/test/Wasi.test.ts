@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 
 import { describe, test } from "node:test";
 
-import { Wasi } from "../public/wasi.js";
-import type { Connection, ListenerHost } from "../public/wasi.js";
+import { Wasi } from "../public/Wasi.js";
+import type { Connection, ListenerHost } from "../public/Wasi.js";
 
 type Syscall = (...args: Array<number | bigint>) => number;
 
@@ -239,7 +239,7 @@ await describe("wasi", async () => {
         const guest = guestNew();
         for (const name of ["alpha", "beta", "gamma"]) create(guest, name);
 
-        // ? One whole entry is 24 bytes of `dirent` plus its name, so 40 bytes holds `alpha`
+        // ? One whole entry is 24 bytes of `dirent` plus its name, so 40 bytes fit `alpha`
         // whole and the start of `beta`.
         const first = readdir(guest, CACHE_FD, 0n, 40);
         assert.equal(first.used, 40);

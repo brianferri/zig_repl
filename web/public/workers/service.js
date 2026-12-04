@@ -37,7 +37,7 @@
  */
 
 import { responseText } from "../http.js";
-import { PORT_MAX } from "../wasi.js";
+import { PORT_MAX } from "../Wasi.js";
 
 /** @typedef {import("../http.js").HttpRequest} HttpRequest */
 /** @typedef {import("../http.js").HttpResponse} HttpResponse */

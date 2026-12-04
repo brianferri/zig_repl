@@ -2,7 +2,7 @@
 // the test harness; this types that access.
 declare global {
     interface Window {
-        repl: import("./wasm.js").Binding;
+        repl: import("./repl.js").Binding;
     }
 }
 

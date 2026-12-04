@@ -5,10 +5,10 @@
 // instructions analysis appended for it, an AIR instruction to the MIR the backend generated from
 // it, and a MIR instruction to the assembly it lowers to.
 
-/** @typedef {import("../wasm.js").Outline} Outline */
-/** @typedef {import("../wasm.js").AstNode} AstNode */
-/** @typedef {import("../wasm.js").LoweredFunction} LoweredFunction */
-/** @typedef {import("../wasm.js").Span} Span */
+/** @typedef {import("../repl.js").Outline} Outline */
+/** @typedef {import("../repl.js").AstNode} AstNode */
+/** @typedef {import("../repl.js").LoweredFunction} LoweredFunction */
+/** @typedef {import("../repl.js").Span} Span */
 
 /** @typedef {"ast" | "zir" | "air" | "mir" | "assembly"} StageName */
 

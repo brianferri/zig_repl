@@ -1,12 +1,12 @@
 // The worker that runs the compiler: it owns the WASI tree and the compiler's wasm instance, and
-// handles the page's requests one at a time, in the order they arrive (see `wasm.js`). A line
+// handles the page's requests one at a time, in the order they arrive (see `repl.js`). A line
 // runs here for as long as it takes, so the page stays responsive, and the page stops a runaway
 // line by terminating this worker and starting another.
 //
 // Memory-growth trap: any export that allocates can grow linear memory, detaching the old
 // `memory.buffer`, so every view into it is taken after the call that produced the bytes.
 
-import { Wasi } from "../wasi.js";
+import { Wasi } from "../Wasi.js";
 import * as tar from "../tar.js";
 
 /** Where the environment's files live in the WASI tree, which the compiler compiles from. */
