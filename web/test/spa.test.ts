@@ -103,6 +103,20 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.equal(result.recalled, "1 + 3");
     });
 
+    await test("the editor's cursor indexes its line as a string past non-ASCII", async () => {
+        const result = await page.evaluate(async () => {
+            const encoder = new TextEncoder();
+            const { repl } = window;
+            const typed = await repl.feed(encoder.encode("é\u{1f600}x"));
+            const moved = await repl.feed(encoder.encode("\x1b[D")); // Left past "x"
+            await repl.feed(encoder.encode("\x1b[F\x7f\x7f\x7f")); // End, then clear the line
+            return { typed, moved };
+        });
+        assert.equal(result.typed.buffer, "é\u{1f600}x");
+        assert.equal(result.typed.cursor, "é\u{1f600}x".length);
+        assert.equal(result.moved.cursor, "é\u{1f600}".length);
+    });
+
     await test("recognises :clear and reports unknown commands", async () => {
         assert.equal((await page.evaluate(async () => window.repl.evalLine(":clear"))).trim(), "");
         assert.match(await page.evaluate(async () => window.repl.evalLine(":help")), /:clear/);
@@ -182,6 +196,14 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.deepEqual(out.ast.map((node) => node.label), ["simple_var_decl", "mul"]);
         assert.ok(zirTagged(out.zir, "int")); // the 7 binding
         assert.ok(zirTagged(out.zir, "mul")); // y * 2
+    });
+
+    await test("outline spans index the snippet as a string after non-ASCII text", async () => {
+        const source = "const s = \"é\u{1f600}\";\ns.len * 2";
+        const out = await page.evaluate(async (text) => window.repl.outline(text), source);
+        const mul = out.ast.find((node) => node.label === "mul");
+        assert.ok(mul);
+        assert.equal(source.slice(mul.lo, mul.hi), "s.len * 2");
     });
 
     await test("lowers each instruction from the one before it, down to the outline's zir", async () => {

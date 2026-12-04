@@ -110,11 +110,16 @@ function call(wasmFn, text) {
     return result();
 }
 
-/** @returns {{ buffer: string, cursor: number }} the shared line editor's line and cursor. */
+/**
+ * @returns {{ buffer: string, cursor: number }} the shared line editor's line, and its cursor as
+ *   an index into that string: the editor counts the cursor in UTF-8 bytes.
+ */
 function inputState() {
     const instance = exports();
-    const buffer = readString(instance.replInputBufferPtr(), instance.replInputBufferLen());
-    return { buffer, cursor: instance.replInputCursor() };
+    const pointer = instance.replInputBufferPtr();
+    const buffer = readString(pointer, instance.replInputBufferLen());
+    const cursor = readString(pointer, instance.replInputCursor()).length;
+    return { buffer, cursor };
 }
 
 /**

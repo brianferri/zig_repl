@@ -17,8 +17,8 @@ import { programRunner } from "./runner.js";
  * @typedef {object} AstNode
  * @property {number} id
  * @property {string} label
- * @property {number} lo - start byte offset into the source.
- * @property {number} hi - end byte offset into the source.
+ * @property {number} lo - start index into the source.
+ * @property {number} hi - end index into the source.
  * @property {Array<AstNode>} children
  */
 
@@ -49,11 +49,11 @@ import { programRunner } from "./runner.js";
  * The shared line editor's state.
  * @typedef {object} InputState
  * @property {string} buffer - the current input line (may span multiple lines).
- * @property {number} cursor - byte offset of the cursor within `buffer`.
+ * @property {number} cursor - the cursor's index into `buffer`.
  */
 
 /**
- * A range of the snippet's bytes.
+ * A range of the snippet, as indices into it.
  * @typedef {object} Span
  * @property {number} lo
  * @property {number} hi
@@ -151,6 +151,46 @@ import { programRunner } from "./runner.js";
  * @property {Rgb} accent
  * @property {Record<string, Rgb>} palette
  */
+
+/**
+ * The compiler counts its spans in UTF-8 bytes of the text it read, and a string indexes UTF-16
+ * code units.
+ * @param {string} text
+ * @returns {Uint32Array} the index into `text` of each byte offset into its UTF-8 encoding, up to
+ *   and including its length; an offset inside a character maps to the character's start.
+ */
+function stringIndices(text) {
+    const indices = new Uint32Array(new TextEncoder().encode(text).length + 1);
+    let offset = 0;
+    let index = 0;
+    for (const character of text) {
+        const codepoint = /** @type {number} */ (character.codePointAt(0));
+        const bytes = codepoint < 0x80 ? 1 : codepoint < 0x800 ? 2 : codepoint < 0x10000 ? 3 : 4;
+        indices.fill(index, offset, offset + bytes);
+        offset += bytes;
+        index += character.length;
+    }
+    indices[offset] = index;
+    return indices;
+}
+
+/**
+ * Converts the spans of `nodes`, and of their children, from byte offsets to indices (see
+ * `stringIndices`).
+ * @param {Array<{ lo?: number, hi?: number, children?: Array<AstNode> }>} nodes
+ * @param {Uint32Array} indices
+ */
+function spanIndices(nodes, indices) {
+    const pending = [...nodes];
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+        if (node.lo !== undefined) node.lo = indices[node.lo] ?? node.lo;
+        if (node.hi !== undefined) node.hi = indices[node.hi] ?? node.hi;
+        pending.push(...(node.children ?? []));
+    }
+}
+
+/** The whitespace the compiler trims off an input before it reads it (see `Repl.inputTrimmed`). */
+const INPUT_TRIMMED = /^[ \t\r\n]+|[ \t\r\n]+$/g;
 
 /**
  * A reply from the compiler's worker: the operation's value, or the error that stopped it.
@@ -393,11 +433,17 @@ export async function loadRepl(hooks = {}) {
             if (!reply.ok) return outlineEmpty(reply.error);
             // ? The compiler writes the outline as JSON, or an empty outline naming its error, so
             // text that doesn't parse is a defect worth showing.
+            /** @type {Outline} */
+            let parsed;
             try {
-                return /** @type {Outline} */ (JSON.parse(String(reply.value)));
+                parsed = /** @type {Outline} */ (JSON.parse(String(reply.value)));
             } catch (error) {
                 return outlineEmpty(`the outline isn't valid JSON: ${String(error)}`);
             }
+            const indices = stringIndices(parsed.source);
+            spanIndices(parsed.ast, indices);
+            spanIndices(parsed.zir, indices);
+            return parsed;
         },
         feed: (bytes) => inputStateAfter("feed", [bytes]),
         inputState: () => inputStateAfter("inputState", []),
@@ -415,14 +461,22 @@ export async function loadRepl(hooks = {}) {
             const { ok, text } = /** @type {{ ok: boolean, text: string }} */ (reply.value);
             if (!ok) return { ok: false, text };
             // ? As for the outline, text that doesn't parse is a defect worth showing.
+            /** @type {Array<LoweredFunction>} */
+            let functions;
             try {
-                const { functions } = /** @type {{ functions: Array<LoweredFunction> }} */ (
+                ({ functions } = /** @type {{ functions: Array<LoweredFunction> }} */ (
                     JSON.parse(text)
-                );
-                return { ok: true, functions };
+                ));
             } catch (error) {
                 return { ok: false, text: `the lowering isn't valid JSON: ${String(error)}` };
             }
+            const indices = stringIndices(source.replace(INPUT_TRIMMED, ""));
+            for (const loweredFunction of functions) {
+                const rows = [...loweredFunction.air, ...loweredFunction.mir];
+                const spans = [...rows, ...loweredFunction.assembly].map((row) => row.span);
+                spanIndices(spans.filter((span) => span !== null), indices);
+            }
+            return { ok: true, functions };
         },
         stop: () => restart("stopped"),
     };
