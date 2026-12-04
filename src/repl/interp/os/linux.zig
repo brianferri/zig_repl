@@ -3,8 +3,9 @@
 //! result, or an error number negated (see `std.os.linux.E`). A call the interpreter can't serve
 //! the way the kernel does fails with `error.Unsupported`.
 //!
-//! The architecture's file reads the system call instruction and numbers the calls (see `arch`).
-//! The constants come from `std.os.linux`, which describes the host; a session's target is the host
+//! The architecture's file reads the system call instruction (see `arch_bits`), as std's issues it
+//! (see `std.os.linux.x86_64`), and `syscall` services the call it names. The call numbers and the
+//! constants come from `std.os.linux`, which describes the host; a session's target is the host
 //! (see `Session.standUp`), so they describe the target too.
 
 const std = @import("std");
@@ -17,10 +18,11 @@ const E = std.os.linux.E;
 const MAP = std.os.linux.MAP;
 const MREMAP = std.os.linux.MREMAP;
 const PROT = std.os.linux.PROT;
+const SYS = std.os.linux.SYS;
 
-/// The host architecture's system call instruction and call numbers, or null on an architecture
-/// whose system calls the interpreter doesn't emulate.
-pub const arch: ?type = switch (builtin.cpu.arch) {
+/// The host architecture's system call instruction, or null on an architecture whose instruction
+/// the interpreter doesn't read.
+const arch_bits: ?type = switch (builtin.cpu.arch) {
     .x86_64 => @import("linux/x86_64.zig"),
     else => null,
 };
@@ -31,7 +33,7 @@ pub const signals = @import("linux/signals.zig");
 pub const host: os.Host = .{
     .State = signals.State,
     .Signal = std.os.linux.SIG,
-    .Syscall = if (arch) |architecture| architecture.Syscall else null,
+    .Syscall = SYS,
     .exitStatusName = null,
     .assembly = assembly,
     .call = call,
@@ -43,15 +45,98 @@ pub const host: os.Host = .{
 };
 
 /// Runs `source`, which reaches the kernel when it is the architecture's system call instruction
-/// (see `arch`); any other assembly stops the run.
+/// (see `arch_bits`); any other assembly stops the run.
 fn assembly(
     context: os.Context,
     source: []const u8,
     outputs: []const []const u8,
     inputs: []const os.Operand,
 ) os.Error!u64 {
-    const architecture = arch orelse return os.stopAssembly(context, source);
-    return architecture.assembly(context, source, outputs, inputs);
+    const bits = arch_bits orelse return os.stopAssembly(context, source);
+    return bits.assembly(context, source, outputs, inputs);
+}
+
+/// Services the system call `number` with its six argument words, as many as Linux passes a call.
+/// A number the kernel doesn't know fails as the kernel fails it; a call the interpreter doesn't
+/// emulate stops the run.
+pub fn syscall(context: os.Context, number: u64, arguments: [6]u64) os.Error!u64 {
+    const call_number = std.enums.fromInt(SYS, number) orelse return errorWord(.NOSYS);
+    const position: [2]u64 = .{ arguments[3], arguments[4] };
+    const result = switch (call_number) {
+        .openat => files.openat(context, arguments[0], arguments[1], arguments[2], arguments[3]),
+        .close => files.close(context, arguments[0]),
+        .read => files.read(context, arguments[0], arguments[1], arguments[2], null),
+        .pread64 => files.read(context, arguments[0], arguments[1], arguments[2], arguments[3]),
+        .readv => files.readv(context, arguments[0], arguments[1], arguments[2], null),
+        .preadv => files.readv(context, arguments[0], arguments[1], arguments[2], position),
+        .write => files.write(context, arguments[0], arguments[1], arguments[2], null),
+        .pwrite64 => files.write(context, arguments[0], arguments[1], arguments[2], arguments[3]),
+        .writev => files.writev(context, arguments[0], arguments[1], arguments[2], null),
+        .pwritev => files.writev(context, arguments[0], arguments[1], arguments[2], position),
+        .lseek => files.lseek(context, arguments[0], arguments[1], arguments[2]),
+        .ioctl => files.ioctl(context, arguments[0], arguments[1], arguments[2]),
+        .statx => files.statx(
+            context,
+            arguments[0],
+            arguments[1],
+            arguments[2],
+            arguments[3],
+            arguments[4],
+        ),
+        .getdents64 => files.getdents64(context, arguments[0], arguments[1], arguments[2]),
+        .mmap => mmap(
+            context,
+            arguments[0],
+            arguments[1],
+            arguments[2],
+            arguments[3],
+            arguments[4],
+            arguments[5],
+        ),
+        .munmap => munmap(context, arguments[0], arguments[1]),
+        .mremap => mremap(
+            context,
+            arguments[0],
+            arguments[1],
+            arguments[2],
+            arguments[3],
+            arguments[4],
+        ),
+        .getpid, .gettid => getpid(),
+        .rt_sigprocmask => signals.rt_sigprocmask(
+            context,
+            arguments[0],
+            arguments[1],
+            arguments[2],
+            arguments[3],
+        ),
+        .rt_sigaction => signals.rt_sigaction(
+            context,
+            arguments[0],
+            arguments[1],
+            arguments[2],
+            arguments[3],
+        ),
+        .kill => signals.send(context, arguments[0..1], arguments[1], .process),
+        .tkill => signals.send(context, arguments[0..1], arguments[1], .thread),
+        .tgkill => signals.send(context, arguments[0..2], arguments[2], .thread),
+        .sched_getaffinity => sched_getaffinity(context, arguments[0], arguments[1], arguments[2]),
+        .exit, .exit_group => exit(context, arguments[0]),
+        // ? The kernel's calls are an open set it grows release by release; every one the
+        // interpreter doesn't emulate stops the run, naming it.
+        else => error.Unsupported,
+    };
+    return result catch |err| switch (err) {
+        error.Unsupported => {
+            context.process.stop = .{ .syscall = number };
+            return error.Unsupported;
+        },
+        error.Terminated,
+        error.Trap,
+        error.OutOfMemory,
+        error.IllegalBehavior,
+        => |other| return other,
+    };
 }
 
 /// Linux provides a program its interface through system calls alone, so every external function

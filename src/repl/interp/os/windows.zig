@@ -1,21 +1,32 @@
 //! Windows' interface as the interpreter emulates it (see `os`). A Windows program reaches the
 //! operating system through the functions ntdll exports, which the interpreter services by name,
-//! and finds its own process through the thread and process environment blocks it reads with `gs`
-//! (see `std.os.windows.teb` and `std.os.windows.peb`). The interpreter builds those blocks in the
-//! program's memory the first time the program reads them, with the session's standard input,
-//! output and error as the process's standard handles, an empty environment, and the REPL's
-//! working directory as the process's current directory.
+//! and finds its own process through the thread and process environment blocks, which it reads
+//! through a register the architecture sets aside (see `environment_block_reads`). The
+//! interpreter builds those blocks in the program's memory the first time the program reads them,
+//! with the session's standard input, output and error as the process's standard handles, an empty
+//! environment, and the REPL's working directory as the process's current directory.
 //!
 //! The types come from `std.os.windows`, which describes the host; a session's target is the host
 //! (see `Session.standUp`), so they describe the target too. A call the interpreter doesn't serve
 //! stops the run, naming the function.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const os = @import("../os.zig");
 
 const windows = std.os.windows;
 const NTSTATUS = windows.NTSTATUS;
 const Parameters = windows.RTL_USER_PROCESS_PARAMETERS;
+
+/// The reads of the environment blocks std makes on the host architecture (see
+/// `std.os.windows.teb` and `std.os.windows.peb`), or null on an architecture whose reads the
+/// interpreter doesn't emulate. On x86_64 `gs` points to the thread block, which stores its own
+/// address at 0x30 and the process block's at 0x60.
+const environment_block_reads: ?struct { teb: []const u8, peb: []const u8 } =
+    switch (builtin.cpu.arch) {
+        .x86_64 => .{ .teb = "movq %%gs:0x30, %[ptr]", .peb = "movq %%gs:0x60, %[ptr]" },
+        else => null,
+    };
 
 /// Windows' interface as the interpreter emulates it.
 pub const host: os.Host = .{
@@ -44,18 +55,13 @@ pub const EnvironmentBlocks = struct {
     peb: u64,
 };
 
-/// The reads of the environment blocks std makes on x86_64, which `gs` points them to (see
-/// `std.os.windows.teb` and `std.os.windows.peb`).
-const teb_read = "movq %%gs:0x30, %[ptr]";
-const peb_read = "movq %%gs:0x60, %[ptr]";
-
 /// The program's descriptor for the REPL's working directory, which the process parameters name
 /// as the current directory (see `addPreopens`), so relative paths resolve as they do for the
 /// REPL.
 const current_directory_descriptor = 3;
 
 /// Returns the address of the environment block `source` reads, building the blocks on the first
-/// read; any other assembly stops the run.
+/// read (see `environment_block_reads`); any other assembly stops the run.
 fn assembly(
     context: os.Context,
     source: []const u8,
@@ -64,9 +70,10 @@ fn assembly(
 ) os.Error!u64 {
     _ = outputs;
     _ = inputs;
+    const reads = environment_block_reads orelse return os.stopAssembly(context, source);
     const trimmed = std.mem.trim(u8, source, " \t\r\n");
-    const is_teb_read = std.mem.eql(u8, trimmed, teb_read);
-    const is_peb_read = std.mem.eql(u8, trimmed, peb_read);
+    const is_teb_read = std.mem.eql(u8, trimmed, reads.teb);
+    const is_peb_read = std.mem.eql(u8, trimmed, reads.peb);
     if (!is_teb_read and !is_peb_read) return os.stopAssembly(context, source);
 
     const blocks = try environmentBlocks(context);
