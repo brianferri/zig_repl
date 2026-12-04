@@ -7,7 +7,7 @@ const dump = @import("commands.zig").dump;
 const Session = @import("repl").Session;
 
 pub const LineInput = @import("wasm/LineInput.zig");
-pub const themes = @import("editor").themes;
+pub const Theme = @import("editor").Theme;
 
 pub const commands = Registry(&[_]type{
     help,

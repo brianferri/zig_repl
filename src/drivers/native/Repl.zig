@@ -1,5 +1,5 @@
-//! TTY frontend: the interactive REPL over the `terminal/` stack. Owns the IO surface, live terminal,
-//! prompt theme, and run loop over a `*Session` it does not own.
+//! TTY frontend: the interactive REPL over the `terminal/` stack. Owns the IO surface, live
+//! terminal, prompt theme, and run loop over a `*Session` it does not own.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -10,23 +10,24 @@ const eval = core.eval;
 const renderValue = core.render.Value.render;
 const LineEditor = @import("editor").LineEditor;
 const Terminal = @import("terminal").Terminal;
-const themes = @import("editor").themes;
+const Theme = @import("editor").Theme;
 const Commands = @import("../native.zig").commands;
 
 const Repl = @This();
 
-const input_buffer_bytes: u32 = 4096;
+const input_buffer_bytes = core.front.InputShape.input_bytes_max;
 const output_buffer_bytes: u32 = 4096;
 
 session: *Session,
 io: std.Io,
 stdin_file: std.Io.File,
 stdout_file: std.Io.File,
-/// True when stdin is a terminal, which echoes via the kernel's line discipline; piped stdin does not, so
-/// the REPL mirrors each line itself (see `echoInput`).
+/// True when stdin is a terminal, which echoes via the kernel's line discipline; piped stdin does
+/// not, so the REPL mirrors each line itself (see `echoInput`).
 is_interactive: bool,
-/// A preference; the terminal's color capability decides how much shows. Repoint to switch themes at runtime.
-theme: *const themes.Theme,
+/// A preference; the terminal's color capability decides how much shows.
+/// Repoint to switch themes at runtime.
+theme: *const Theme,
 /// The live terminal while interactive; null in cooked/piped mode.
 terminal: ?*Terminal,
 should_quit: bool,
@@ -44,7 +45,7 @@ pub fn init(session: *Session, io: std.Io) std.Io.Cancelable!Repl {
         .stdin_file = stdin_file,
         .stdout_file = std.Io.File.stdout(),
         .is_interactive = is_interactive,
-        .theme = themes.default,
+        .theme = Theme.default,
         .terminal = null,
         .should_quit = false,
     };
@@ -64,13 +65,30 @@ pub fn run(repl: *Repl, environ: *const std.process.Environ.Map) !void {
     return repl.runCooked(stdin, stdout);
 }
 
-fn runInteractive(repl: *Repl, stdout: *std.Io.Writer, environ: *const std.process.Environ.Map) !void {
+fn runInteractive(
+    repl: *Repl,
+    stdout: *std.Io.Writer,
+    environ: *const std.process.Environ.Map,
+) !void {
     // ? A `var` local so `readEvent` can take a mutable `&terminal`.
-    var terminal = Terminal.init(repl.session.gpa, repl.io, stdout, environ) catch |err| {
-        try stdout.print("raw-mode terminal unavailable ({s}); using cooked mode\n", .{@errorName(err)});
+    var terminal = Terminal.init(
+        repl.session.gpa,
+        repl.io,
+        stdout,
+        environ,
+        input_buffer_bytes,
+    ) catch |err| {
+        try stdout.print(
+            "raw-mode terminal unavailable ({s}); using cooked mode\n",
+            .{@errorName(err)},
+        );
         try stdout.flush();
         var input_buffer: [input_buffer_bytes]u8 = undefined;
-        var stdin_reader = std.Io.File.Reader.initStreaming(repl.stdin_file, repl.io, &input_buffer);
+        var stdin_reader = std.Io.File.Reader.initStreaming(
+            repl.stdin_file,
+            repl.io,
+            &input_buffer,
+        );
         return repl.runCooked(&stdin_reader.interface, stdout);
     };
     repl.terminal = &terminal;
@@ -79,16 +97,11 @@ fn runInteractive(repl: *Repl, stdout: *std.Io.Writer, environ: *const std.proce
         terminal.deinit();
     }
 
-    var editor = LineEditor.init(repl.session.gpa, stdout);
+    var editor = LineEditor.init(repl.session.gpa, stdout, input_buffer_bytes);
     defer editor.deinit();
 
     while (!repl.should_quit) {
-        const maybe_line = editor.readLine(terminal.device(), repl.theme) catch |err| {
-            try stdout.print("input error: {s}\r\n", .{@errorName(err)});
-            try stdout.flush();
-            continue;
-        };
-        const line = maybe_line orelse break;
+        const line = try editor.readLine(terminal.device(), repl.theme) orelse break;
         if (line.len == 0) continue;
         try repl.dispatch(line, stdout);
     }
@@ -97,7 +110,7 @@ fn runInteractive(repl: *Repl, stdout: *std.Io.Writer, environ: *const std.proce
 
 fn runCooked(repl: *Repl, stdin: *std.Io.Reader, stdout: *std.Io.Writer) !void {
     while (!repl.should_quit) {
-        // ? No Terminal in cooked mode, so no color level: the prompt stays uncolored.
+        // ? Cooked mode doesn't have a Terminal or its color level, so the prompt stays uncolored.
         try repl.theme.primary.write(stdout, .none);
         try stdout.flush();
         const maybe_line = stdin.takeDelimiter('\n') catch |err| switch (err) {
@@ -114,7 +127,8 @@ fn runCooked(repl: *Repl, stdin: *std.Io.Reader, stdout: *std.Io.Writer) !void {
     try stdout.flush();
 }
 
-/// Interactive stdin already echoes via the kernel's line discipline; piped stdin does not, so mirror it here.
+/// Interactive stdin already echoes via the kernel's line discipline; piped stdin does not,
+/// so mirror it here.
 fn echoInput(is_interactive: bool, line: []const u8, writer: *std.Io.Writer) !void {
     if (is_interactive) return;
     try writer.print("{s}\n", .{line});
@@ -143,7 +157,12 @@ fn dispatch(repl: *Repl, raw_line: []const u8, stdout: *std.Io.Writer) !void {
 fn evaluate(repl: *Repl, input: []const u8, stdout: *std.Io.Writer) !void {
     assert(input.len > 0);
     assert(input.len <= input_buffer_bytes);
-    if (try eval.report(repl.session, input, stdout)) |value| {
+    // ? A rejected line's reason is already written, and it doesn't have a value to render.
+    const result = eval.report(repl.session, input, stdout) catch |err| switch (err) {
+        error.AnalysisFailed => null,
+        else => |other| return other,
+    };
+    if (result) |value| {
         try renderValue(value, repl.session.zcu(), stdout);
         try stdout.writeByte('\n');
     }

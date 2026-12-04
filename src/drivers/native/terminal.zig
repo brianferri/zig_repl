@@ -5,7 +5,7 @@ const builtin = @import("builtin");
 const assert = std.debug.assert;
 
 const Repl = @import("Repl.zig");
-const themes = @import("editor").themes;
+const Theme = @import("editor").Theme;
 const Command = @import("../commands.zig").Command;
 
 pub fn command(comptime Ctx: type) Command(Ctx) {
@@ -13,7 +13,12 @@ pub fn command(comptime Ctx: type) Command(Ctx) {
         .name = "terminal",
         .summary = "Show the active terminal's detected capabilities",
         .run = struct {
-            fn run(ctx: Ctx, _: []const Command(Ctx), _: []const u8, stdout: *std.Io.Writer) anyerror!void {
+            fn run(
+                ctx: Ctx,
+                _: []const Command(Ctx),
+                _: []const u8,
+                stdout: *std.Io.Writer,
+            ) anyerror!void {
                 const repl: *Repl = ctx;
                 assert(@intFromPtr(repl) != 0);
                 assert(@intFromPtr(stdout) != 0);
@@ -41,7 +46,7 @@ pub fn command(comptime Ctx: type) Command(Ctx) {
                 try stdout.writeByte('\n');
 
                 try stdout.writeAll("themes:    ");
-                try themes.writeList(stdout, level);
+                try Theme.writeList(stdout, level);
                 try stdout.writeByte('\n');
             }
         }.run,

@@ -5,12 +5,11 @@
 const std = @import("std");
 const assert = std.debug.assert;
 
+const compiler = @import("compiler");
 const repl = @import("repl");
 const Session = repl.Session;
 const Command = @import("Command.zig").Command;
-const InputShape = repl.InputShape;
-const ZirWalk = repl.ZirWalk;
-const ZirSummary = repl.render.ZirSummary;
+const InputShape = repl.front.InputShape;
 
 const Ast = std.zig.Ast;
 const Zir = std.zig.Zir;
@@ -35,18 +34,11 @@ pub fn command(comptime Ctx: type) Command(Ctx) {
                     try stdout.writeAll("usage: :dump <expression>\n");
                     return;
                 }
-                if (trimmed.len > InputShape.max_input_bytes) {
-                    try stdout.print("input too long: {d} bytes (max {d})\n", .{
-                        trimmed.len,
-                        InputShape.max_input_bytes,
-                    });
-                    return;
+                if (trimmed.len > InputShape.input_bytes_max) {
+                    return InputShape.writeInputTooLong(stdout, trimmed.len);
                 }
                 if (try InputShape.exceedsNestingDepth(session.gpa, trimmed)) {
-                    try stdout.print("input nests too deeply (max depth {d})\n", .{
-                        InputShape.max_nesting_depth,
-                    });
-                    return;
+                    return stdout.print("input {s}\n", .{InputShape.nesting_depth_exceeded});
                 }
 
                 // ? Route through the same splitter the evaluator uses; wrapping a mixed input as
@@ -64,14 +56,22 @@ pub fn command(comptime Ctx: type) Command(Ctx) {
     };
 }
 
-/// Dumps one input unit; the caller splits off a trailing expression.
+/// Dumps one input unit as the session would write it into its source after its lines (see
+/// `Session.evalExpr`); the caller splits off a trailing expression.
 fn dumpInput(session: *Session, input: []const u8, stdout: *std.Io.Writer) !void {
     const gpa = session.gpa;
     const injection = session.source.items;
-    var wrapped = try InputShape.wrapWithInjection(gpa, injection, input);
-    defer wrapped.deinit(gpa);
+    const name = try session.lineName();
+    defer gpa.free(name);
+    const line: [:0]u8 = switch (try InputShape.shapeOf(gpa, input)) {
+        .expression => (try InputShape.ExpressionSource.init(gpa, name, input)).text,
+        .declaration => try gpa.dupeSentinel(u8, input, 0),
+    };
+    defer gpa.free(line);
+    const text = try std.mem.concatWithSentinel(gpa, u8, &.{ injection, line }, 0);
+    defer gpa.free(text);
 
-    var tree = try Ast.parse(gpa, wrapped.text, .{ .mode = .zig });
+    var tree = try Ast.parse(gpa, text, .{ .mode = .zig });
     defer tree.deinit(gpa);
     var zir = try std.zig.AstGen.generate(gpa, tree);
     defer zir.deinit(gpa);
@@ -79,10 +79,10 @@ fn dumpInput(session: *Session, input: []const u8, stdout: *std.Io.Writer) !void
     // ? The session's declarations come first in the lowered source; a node that starts at or
     // after their end belongs to the input.
     const input_start: u32 = @intCast(injection.len);
-    try dumpSource(wrapped.text[input_start..], stdout);
+    try dumpSource(text[input_start..], stdout);
     if (zir.hasCompileErrors()) return dumpErrors(gpa, zir, tree, stdout);
     try dumpAst(tree, input_start, stdout);
-    try dumpZir(zir, tree, input_start, stdout);
+    try dumpZir(gpa, zir, tree, input_start, stdout);
 }
 
 fn dumpSource(source: []const u8, stdout: *std.Io.Writer) !void {
@@ -141,95 +141,29 @@ fn astDeclName(tree: Ast, node: Ast.Node.Index, tag: Ast.Node.Tag) ?[]const u8 {
     };
 }
 
-fn dumpZir(zir: Zir, tree: Ast, input_start: u32, stdout: *std.Io.Writer) !void {
+fn dumpZir(
+    gpa: std.mem.Allocator,
+    zir: Zir,
+    tree: Ast,
+    input_start: u32,
+    stdout: *std.Io.Writer,
+) !void {
     try stdout.print("\nzir ({d} instructions, {d} extra words, {d} string bytes):\n", .{
         zir.instructions.len,
         zir.extra.len,
         zir.string_bytes.len,
     });
 
-    // ? Error-ZIR has no instructions, so guard on the instruction list -- the error flag alone
-    // can be suppressed, letting a walk-then-panic through.
-    if (zir.instructions.len == 0) return;
+    // ? ZIR with errors stops before this (see `dump`), so lowering succeeded.
+    assert(!zir.loweringFailed());
 
-    var sink: TextSink = .{ .zir = zir, .stdout = stdout };
+    // ? Each of the input's declarations as `zig ast-check -t` writes it.
     for (zir.typeDecls(.main_struct_inst)) |decl_inst| {
         const node = zir.instructions.items(.data)[@backingInt(decl_inst)].declaration.src_node;
         if (tree.nodeToSpan(node).start < input_start) continue;
-        try ZirWalk.walkDecl(TextSink, zir, decl_inst, &sink);
+        try compiler.print_zir.renderDeclaration(gpa, tree, zir, decl_inst, stdout);
     }
 }
-
-const idx_col_width: u32 = 7;
-const summary_col: u32 = 40;
-const indent_step: u32 = 4;
-
-/// `ZirWalk` sink that renders the indented `%N tag  <summary>` listing,
-/// with `decl`/section headers above the bodies they introduce.
-const TextSink = struct {
-    zir: Zir,
-    stdout: *std.Io.Writer,
-    indent: u32 = 0,
-
-    pub fn openDeclaration(self: *TextSink, decl_inst: Zir.Inst.Index, base: Ast.Node.Index) !void {
-        _ = base;
-        try self.stdout.splatByteAll(' ', idx_col_width + self.indent);
-        const u = self.zir.getDeclaration(decl_inst);
-        const name = if (u.name == .empty)
-            "<unnamed>"
-        else
-            self.zir.nullTerminatedString(u.name);
-        try self.stdout.print(
-            "decl %{d} {s}  kind={s}  linkage={s}  pub={}\n",
-            .{ @backingInt(decl_inst), name, @tagName(u.kind), @tagName(u.linkage), u.is_pub },
-        );
-        self.indent += indent_step;
-    }
-
-    pub fn closeDeclaration(self: *TextSink) !void {
-        self.indent -= indent_step;
-    }
-
-    pub fn openSection(self: *TextSink, label: []const u8) !void {
-        try self.stdout.splatByteAll(' ', idx_col_width + self.indent);
-        try self.stdout.print("{s}:\n", .{label});
-        self.indent += indent_step;
-    }
-
-    pub fn closeSection(self: *TextSink) !void {
-        self.indent -= indent_step;
-    }
-
-    pub fn openInstruction(
-        self: *TextSink,
-        inst: Zir.Inst.Index,
-        tag: Zir.Inst.Tag,
-        data: Zir.Inst.Data,
-        base: Ast.Node.Index,
-    ) !void {
-        _ = base;
-        const idx: u32 = @backingInt(inst);
-        var idx_buf: [16]u8 = undefined;
-        const idx_str = std.fmt.bufPrint(&idx_buf, "%{d}", .{idx}) catch unreachable;
-        try self.stdout.writeAll(idx_str);
-        try self.stdout.splatByteAll(' ', idx_col_width - @as(u32, @intCast(idx_str.len)));
-        try self.stdout.splatByteAll(' ', self.indent);
-        const tag_name = @tagName(tag);
-        try self.stdout.writeAll(tag_name);
-        const written: u32 = idx_col_width + self.indent + @as(u32, @intCast(tag_name.len));
-        if (written < summary_col) {
-            try self.stdout.splatByteAll(' ', summary_col - written);
-        } else {
-            try self.stdout.writeByte(' ');
-        }
-        try ZirSummary.write(self.zir, tag, data, self.stdout);
-        try self.stdout.writeAll("\n");
-    }
-
-    pub fn closeInstruction(self: *TextSink) !void {
-        _ = self;
-    }
-};
 
 test "the listing shows the input's own declaration and resolves the session's names" {
     const build_options = @import("build_options");
@@ -245,20 +179,21 @@ test "the listing shows the input's own declaration and resolves the session's n
 
     var diag_buf: [4096]u8 = undefined;
     var diag = std.Io.Writer.fixed(&diag_buf);
-    try session.declare("const x: u32 = 40;", &diag);
+    try session.declare("const x: u32 = 98765;", &diag);
 
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     try dumpInput(session, "x + 2", &out.writer);
 
     // ? The walker drives the sink as declaration -> section -> instruction, so the input's
-    // wrapper declaration precedes the addition lowered beneath it, and the session's own
-    // declarations stay out of the listing.
+    // function precedes the addition lowered beneath it, and the session's own declarations, the
+    // only source of `98765`, stay out of the listing.
+    const name = try session.lineName();
+    defer session.gpa.free(name);
     const text = out.written();
-    const decl_at = std.mem.indexOf(u8, text, InputShape.expression_decl_name) orelse
-        return error.MissingDeclaration;
+    const decl_at = std.mem.indexOf(u8, text, name) orelse return error.MissingDeclaration;
     const add_at = std.mem.indexOf(u8, text, "add") orelse return error.MissingAdd;
     try testing.expect(add_at > decl_at);
-    try testing.expect(std.mem.indexOf(u8, text, "__line") == null);
+    try testing.expect(std.mem.indexOf(u8, text, "98765") == null);
     try testing.expect(std.mem.indexOf(u8, text, "error:") == null);
 }
