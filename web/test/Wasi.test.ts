@@ -410,6 +410,19 @@ await describe("wasi", async () => {
         assert.equal(guest.call("clock_time_get", 2, 1n, RESULT), ERRNO.INVAL);
     });
 
+    await test("both clocks report the step performance.now() takes as their resolution", () => {
+        const guest = guestNew();
+        assert.equal(guest.call("clock_res_get", 0, RESULT), ERRNO.SUCCESS);
+        const realtime = view(guest).getBigUint64(RESULT, true);
+        assert.equal(guest.call("clock_res_get", 1, RESULT), ERRNO.SUCCESS);
+        const monotonic = view(guest).getBigUint64(RESULT, true);
+        // ? Node doesn't coarsen performance.now() (it doesn't expose `crossOriginIsolated`), so
+        // the measured step is finer than a millisecond.
+        assert.ok(realtime > 0n && realtime < 1_000_000n);
+        assert.equal(monotonic, realtime);
+        assert.equal(guest.call("clock_res_get", 2, RESULT), ERRNO.INVAL);
+    });
+
     await test("sock_open fails with NETDOWN when the host can't supply connections", () => {
         const guest = guestNew();
         assert.equal(guest.call("sock_open", ADDRESS_FAMILY.INET4, 1, 0, RESULT), ERRNO.NETDOWN);

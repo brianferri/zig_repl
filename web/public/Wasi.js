@@ -149,12 +149,17 @@ const FILE_SIZE_MAX = 2 ** 32;
  * @see https://developer.mozilla.org/en-US/docs/Web/API/Crypto/getRandomValues#exceptions
  */
 const RANDOM_LEN_MAX = 65536;
+/** How many distinct readings measuring the clocks' resolution looks for. */
+const CLOCK_STEPS = 8;
+
+/** The most readings measuring the clocks' resolution takes before it settles for what it saw. */
+const CLOCK_READINGS_MAX = 10_000_000;
+
 /**
- * The resolution reported for both clocks. Browsers coarsen `performance.now()`, and a
- * millisecond is the coarsest granularity they apply.
- * @see https://developer.mozilla.org/en-US/docs/Web/API/Performance/now#security_requirements
+ * The resolution of both clocks, in nanoseconds, once `clockResolution` has measured it.
+ * @type {bigint | null}
  */
-const CLOCK_RESOLUTION = 1000000n;
+let clockResolutionMeasured = null;
 
 const PREOPENS = ["/lib", "/cache", "."];
 
@@ -321,6 +326,38 @@ function assert(condition) {
 /** @returns {bigint} the nanoseconds since the page started, from a monotonic clock. */
 function monotonicNow() {
     return BigInt(Math.round(performance.now() * 1e6));
+}
+
+/**
+ * The resolution of both clocks, which read `performance.now()`, in nanoseconds: the smallest step
+ * between its distinct readings, measured on first use and stored. High Resolution Time coarsens
+ * a reading to 100 microseconds, or 5 in a cross-origin isolated context, "or a higher
+ * implementation-defined value", and lets a browser jitter it, so a step can come out finer than
+ * the resolution; where the context exposes `crossOriginIsolated`, the resolution is at least that
+ * coarsening. A clock that doesn't step within `CLOCK_READINGS_MAX` readings reports the coarsening
+ * alone, or a millisecond where there isn't one.
+ * @see https://w3c.github.io/hr-time/#dfn-coarsen-time
+ * @returns {bigint}
+ */
+function clockResolution() {
+    if (clockResolutionMeasured !== null) return clockResolutionMeasured;
+
+    let previous = performance.now();
+    let step = Infinity;
+    let steps = 0;
+    for (let reading = 0; reading < CLOCK_READINGS_MAX && steps < CLOCK_STEPS; reading += 1) {
+        const now = performance.now();
+        if (now === previous) continue;
+        step = Math.min(step, now - previous);
+        previous = now;
+        steps += 1;
+    }
+    const isolated = /** @type {unknown} */ (globalThis.crossOriginIsolated);
+    const coarsening = typeof isolated !== "boolean" ? 0 : isolated ? 0.005 : 0.1;
+    const measured = step === Infinity ? 0 : step;
+    const milliseconds = Math.max(measured, coarsening) || 1;
+    clockResolutionMeasured = BigInt(Math.ceil(milliseconds * 1e6));
+    return clockResolutionMeasured;
 }
 
 /** @returns {bigint} the nanoseconds since the Unix epoch. */
@@ -1077,7 +1114,7 @@ export class Wasi {
         if (clockNow(id) === null) return ERRNO.INVAL;
         if (!this.memoryContains(address, 8)) return ERRNO.FAULT;
 
-        this.view.setBigUint64(address, CLOCK_RESOLUTION, true);
+        this.view.setBigUint64(address, clockResolution(), true);
         return ERRNO.SUCCESS;
     }
 
