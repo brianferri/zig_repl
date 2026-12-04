@@ -116,7 +116,7 @@ pub fn send(
     target: enum { process, thread },
 ) os.Error!u64 {
     for (ids) |id| {
-        if (id != linux_os.process_id) return errorWord(.SRCH);
+        if (id != linux_os.processId()) return errorWord(.SRCH);
     }
     if (signum >= linux.NSIG) return errorWord(.INVAL);
     if (signum == 0) return 0;
@@ -269,7 +269,7 @@ fn signalInfo(context: os.Context, signum: u32, code: i32) os.Error!u64 {
     std.mem.writeInt(u32, bytes[@offsetOf(Info, "signo")..][0..4], signum, endian);
     std.mem.writeInt(i32, bytes[@offsetOf(Info, "code")..][0..4], code, endian);
     const sender = @offsetOf(Info, "fields");
-    std.mem.writeInt(i32, bytes[sender..][0..4], @intCast(linux_os.process_id), endian);
+    std.mem.writeInt(i32, bytes[sender..][0..4], @intCast(linux_os.processId()), endian);
     std.mem.writeInt(u32, bytes[sender + 4 ..][0..4], linux.getuid(), endian);
     // ? The mapping was made above, and the program hasn't run since.
     const written = try os.userWrite(context, address, &bytes);

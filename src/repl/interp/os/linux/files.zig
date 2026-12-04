@@ -20,7 +20,8 @@ const Translated = union(enum) {
 };
 
 /// `openat(dirfd, pathname, flags, mode)`, forwarded: the file the host's kernel opens takes the
-/// program's lowest free descriptor.
+/// program's lowest free descriptor. A path under `/proc/self` describes the REPL's process, which
+/// the program runs in (see `linux.processId`).
 pub fn openat(context: os.Context, dirfd: u64, pathname: u64, flags: u64, mode: u64) os.Error!u64 {
     const path = switch (try os.userString(context, pathname, linux.PATH_MAX - 1)) {
         .string => |string| string,

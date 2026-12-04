@@ -175,9 +175,14 @@ fn addPreopens(descriptors: *os.Files) void {
 /// The unit the kernel maps memory in.
 pub const page_size: u64 = std.heap.page_size_min;
 
-/// The program's process ID, which is also the ID of its one thread. Any ID but 1 serves: the
-/// kernel treats the signals of process 1, init, apart.
-pub const process_id: u64 = 2;
+/// The program's process ID, which is also the ID of its one thread: the REPL's own. The program
+/// runs in the REPL's process, so its ID and what it opens under `/proc/self` describe the same
+/// process. The interpreter delivers a signal to the program as to any process, which differs
+/// from the kernel only for a REPL running as process 1, init, whose unhandled
+/// signals the kernel ignores.
+pub fn processId() u64 {
+    return @intCast(std.os.linux.getpid());
+}
 
 /// The word the kernel returns for the error `err`: its number, negated.
 pub fn errorWord(err: E) u64 {
@@ -340,14 +345,14 @@ pub fn mremap(
 
 /// `getpid()` and `gettid()`: the program is one process with one thread.
 pub fn getpid() u64 {
-    return process_id;
+    return processId();
 }
 
 /// `sched_getaffinity(pid, cpusetsize, mask)`: the interpreter runs the program's one thread, so
 /// the process has one CPU. The kernel writes a mask of its own size, a word for one CPU, and
 /// returns that size.
 pub fn sched_getaffinity(context: os.Context, pid: u64, cpusetsize: u64, mask: u64) os.Error!u64 {
-    if (pid != 0 and pid != process_id) return errorWord(.SRCH);
+    if (pid != 0 and pid != processId()) return errorWord(.SRCH);
     const mask_size = @sizeOf(u64);
     if (cpusetsize < mask_size or cpusetsize % mask_size != 0) return errorWord(.INVAL);
 

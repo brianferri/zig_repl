@@ -334,6 +334,29 @@ test "a signal the program raises runs the handler it installed" {
     });
 }
 
+test "the program runs in the REPL's process, so getpid and /proc/self name the same one" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    try compliance.check(a, &.{.{
+        .src = &.{
+            std_import,
+            "var n: usize = 0;",
+            \\blk: {
+            \\    const linux = std.os.linux;
+            \\    const fd: i32 = @intCast(linux.openat(linux.AT.FDCWD, "/proc/self/stat", .{}, 0));
+            \\    defer _ = linux.close(fd);
+            \\    var buffer: [64]u8 = undefined;
+            \\    const len = linux.read(fd, &buffer, buffer.len);
+            \\    const pid_text = std.mem.sliceTo(buffer[0..len], ' ');
+            \\    const pid = std.fmt.parseInt(i32, pid_text, 10) catch unreachable;
+            \\    break :blk pid == linux.getpid() and n == 0;
+            \\}
+            ,
+        },
+        .rendered = "true",
+    }});
+}
+
 test "a system call the interpreter doesn't emulate stops the run, naming it" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
 
