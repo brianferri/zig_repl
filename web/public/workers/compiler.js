@@ -1,5 +1,5 @@
 // The worker that runs the compiler: it owns the WASI tree and the compiler's wasm instance, and
-// answers the page's requests one at a time, in the order they arrive (see `wasm.js`). A line
+// handles the page's requests one at a time, in the order they arrive (see `wasm.js`). A line
 // runs here for as long as it takes, so the page stays responsive, and the page stops a runaway
 // line by terminating this worker and starting another.
 //
@@ -10,9 +10,12 @@ import { Wasi } from "../wasi.js";
 import * as tar from "../tar.js";
 
 /** Where the environment's files live in the WASI tree, which the compiler compiles from. */
-const PROJECT_ROOT = "/cache/project";
-/** Where the compiler writes a program compiled from the environment. */
-const PROGRAM_PATH = "/lib/out.wasm";
+const ENVIRONMENT_ROOT = "/cache/environment";
+
+/** @param {string} path @returns {string} the WASI tree path of the environment's `path`. */
+function environmentPath(path) {
+    return `${ENVIRONMENT_ROOT}/${path}`;
+}
 
 /**
  * @typedef {object} Exports
@@ -22,17 +25,17 @@ const PROGRAM_PATH = "/lib/out.wasm";
  * @property {() => number} replInputBytesMax
  * @property {() => number} replResultPtr
  * @property {() => number} replResultLen
- * @property {(len: number) => void} replEval
+ * @property {(len: number) => void} replEvalLine
  * @property {(len: number) => void} replPreview
- * @property {(len: number) => void} replExplore
- * @property {(len: number) => void} replInputFeed
+ * @property {(len: number) => void} replOutline
+ * @property {(len: number) => number} replInputFeed
  * @property {() => number} replInputBufferPtr
  * @property {() => number} replInputBufferLen
  * @property {() => number} replInputCursor
  * @property {() => number} replInputTakeSubmitted
  * @property {() => number} replInputSubmittedPtr
  * @property {() => void} replThemes
- * @property {(len: number) => number} replRun
+ * @property {(len: number) => number} replCompile
  * @property {(len: number) => number} replLower
  */
 
@@ -126,12 +129,13 @@ async function boot(module, files, directories) {
     if (!archive.ok || archive.body === null) throw new Error(`lib.tar.gz: ${archive.status}`);
     const unpacked = archive.body.pipeThrough(new DecompressionStream("gzip"));
     wasi.populateLib(tar.extract(new Uint8Array(await new Response(unpacked).arrayBuffer())));
-    wasi.mkdir(PROJECT_ROOT);
-    for (const path of directories) wasi.mkdir(`${PROJECT_ROOT}/${path}`);
-    for (const [path, data] of files) wasi.write(`${PROJECT_ROOT}/${path}`, data);
+    wasi.mkdir(ENVIRONMENT_ROOT);
+    for (const path of directories) wasi.mkdir(environmentPath(path));
+    for (const [path, data] of files) wasi.write(environmentPath(path), data);
 
     const instance = await WebAssembly.instantiate(module, {
         wasi_snapshot_preview1: wasi.imports(),
+        wasix_32v1: wasi.wasixImports(),
         env: {
             replClearOutput() {
                 scope.postMessage({ event: "clear" });
@@ -150,14 +154,15 @@ async function boot(module, files, directories) {
  */
 const operations = {
     boot,
-    evalLine: (/** @type {string} */ line) => call(exports().replEval, line),
+    evalLine: (/** @type {string} */ line) => call(exports().replEvalLine, line),
     preview: (/** @type {string} */ line) => call(exports().replPreview, line),
-    outline: (/** @type {string} */ line) => call(exports().replExplore, line),
+    outline: (/** @type {string} */ line) => call(exports().replOutline, line),
     feed(/** @type {Uint8Array} */ bytes) {
         const instance = exports();
         const step = instance.replInputBytesMax();
         for (let at = 0; at < bytes.length; at += step) {
-            instance.replInputFeed(input(bytes.subarray(at, at + step)));
+            const fed = instance.replInputFeed(input(bytes.subarray(at, at + step))) !== 0;
+            if (!fed) throw new Error(`the line editor failed: ${result()}`);
         }
         return inputState();
     },
@@ -176,21 +181,21 @@ const operations = {
         return { ok, text: result() };
     },
     compile(/** @type {string} */ path) {
-        const compiled = exports().replRun(input(encoder.encode(path))) !== 0;
+        const compiled = exports().replCompile(input(encoder.encode(path))) !== 0;
         if (!compiled) return { program: null, text: result() };
-        const emitted = wasi.lookup(PROGRAM_PATH);
+        const emitted = wasi.lookup(result());
         if (emitted === null || emitted.type !== "file") {
             return { program: null, text: "the compiler didn't emit a program\n" };
         }
         return { program: emitted.data.slice(), text: "" };
     },
     write(/** @type {string} */ path, /** @type {Uint8Array} */ data) {
-        return wasi.write(`${PROJECT_ROOT}/${path}`, data);
+        return wasi.write(environmentPath(path), data);
     },
-    mkdir: (/** @type {string} */ path) => wasi.mkdir(`${PROJECT_ROOT}/${path}`),
-    remove: (/** @type {string} */ path) => wasi.remove(`${PROJECT_ROOT}/${path}`),
+    mkdir: (/** @type {string} */ path) => wasi.mkdir(environmentPath(path)),
+    remove: (/** @type {string} */ path) => wasi.remove(environmentPath(path)),
     rename: (/** @type {string} */ from, /** @type {string} */ to) => {
-        return wasi.rename(`${PROJECT_ROOT}/${from}`, `${PROJECT_ROOT}/${to}`);
+        return wasi.rename(environmentPath(from), environmentPath(to));
     },
 };
 

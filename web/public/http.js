@@ -19,7 +19,7 @@
  * @property {number} status
  * @property {string} statusText
  * @property {Array<[string, string]>} headers
- * @property {Uint8Array} body
+ * @property {Uint8Array<ArrayBuffer>} body
  */
 
 const encoder = new TextEncoder();
@@ -100,10 +100,18 @@ export function responseParse(bytes) {
     let body = rest;
     const transfer = header("transfer-encoding");
     const length = header("content-length");
-    if (transfer !== null && transfer.toLowerCase().includes("chunked")) {
-        const decoded = chunkedDecode(rest);
-        if (decoded === null) return responseText(502, "the program's chunked body is malformed\n");
-        body = decoded;
+    // ? A transfer encoding overrides the content length, and a response's body is chunked when
+    // chunked is the last coding listed; otherwise it runs to the end of the connection (see
+    // https://www.rfc-editor.org/rfc/rfc9112#section-6.3).
+    if (transfer !== null) {
+        const codings = transfer.split(",").map((coding) => coding.trim().toLowerCase());
+        if (codings[codings.length - 1] === "chunked") {
+            const decoded = chunkedDecode(rest);
+            if (decoded === null) {
+                return responseText(502, "the program's chunked body is malformed\n");
+            }
+            body = decoded;
+        }
     } else if (length !== null) {
         const count = Number(length);
         if (!Number.isSafeInteger(count) || count < 0 || count > rest.length) {
@@ -162,13 +170,21 @@ function chunkedDecode(bytes) {
         at += size + 2;
     }
 
-    let total = 0;
-    for (const part of parts) total += part.length;
-    const body = new Uint8Array(total);
-    let offset = 0;
-    for (const part of parts) {
-        body.set(part, offset);
-        offset += part.length;
+    return chunksJoin(parts);
+}
+
+/**
+ * @param {Array<Uint8Array>} chunks
+ * @returns {Uint8Array<ArrayBuffer>} the chunks' bytes, one after another.
+ */
+export function chunksJoin(chunks) {
+    let length = 0;
+    for (const chunk of chunks) length += chunk.length;
+    const bytes = new Uint8Array(length);
+    let at = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, at);
+        at += chunk.length;
     }
-    return body;
+    return bytes;
 }

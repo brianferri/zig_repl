@@ -10,13 +10,13 @@
 /** @typedef {import("../wasm.js").LoweredFunction} LoweredFunction */
 /** @typedef {import("../wasm.js").Span} Span */
 
-/** @typedef {"ast" | "zir" | "air" | "mir" | "asm"} StageName */
+/** @typedef {"ast" | "zir" | "air" | "mir" | "assembly"} StageName */
 
 /**
  * The stages, in the order the compiler goes through them.
  * @type {Array<StageName>}
  */
-export const STAGES = ["ast", "zir", "air", "mir", "asm"];
+export const STAGES = ["ast", "zir", "air", "mir", "assembly"];
 
 /**
  * An AST node or an instruction.
@@ -52,14 +52,24 @@ export const STAGES = ["ast", "zir", "air", "mir", "asm"];
  */
 
 /** How many colors the spans cycle through. */
-export const SPAN_COLORS = 8;
+const SPAN_COLORS = 8;
 
 /**
+ * @overload
  * @param {Span} span
  * @returns {string}
  */
+/**
+ * @overload
+ * @param {Span | null} span
+ * @returns {string | null}
+ */
+/**
+ * @param {Span | null} span
+ * @returns {string | null}
+ */
 export function spanKey(span) {
-    return `${span.lo}:${span.hi}`;
+    return span === null ? null : `${span.lo}:${span.hi}`;
 }
 
 /**
@@ -126,7 +136,7 @@ function row(fields) {
 function colorSpans(spans) {
     const ordered = [...new Set(spans)].map(spanBounds);
     ordered.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-    return new Map(ordered.map(([lo, hi], index) => [`${lo}:${hi}`, index % SPAN_COLORS]));
+    return new Map(ordered.map(([lo, hi], index) => [spanKey({ lo, hi }), index % SPAN_COLORS]));
 }
 
 /**
@@ -173,7 +183,7 @@ export function buildStages(outline, functions, debug) {
     /** @type {Map<string, StageNode>} */
     const nodes = new Map();
     /** @type {Record<StageName, Array<StageRow>>} */
-    const rows = { ast: syntaxRows(outline, nodes), zir: [], air: [], mir: [], asm: [] };
+    const rows = { ast: syntaxRows(outline, nodes), zir: [], air: [], mir: [], assembly: [] };
 
     /** @type {Map<string, Array<string>>} */
     const syntaxBySpan = new Map();
@@ -183,8 +193,8 @@ export function buildStages(outline, functions, debug) {
     }
 
     for (const instruction of outline?.zir ?? []) {
-        const placed = instruction.lo !== undefined && instruction.hi !== undefined;
-        const span = placed ? `${instruction.lo}:${instruction.hi}` : null;
+        const { lo, hi } = instruction;
+        const span = lo === undefined || hi === undefined ? null : spanKey({ lo, hi });
         const id = `zir:${instruction.id}`;
         const parents = span === null ? [] : (syntaxBySpan.get(span) ?? []);
         nodes.set(id, { stage: "zir", parents, span, text: instruction.text, name: null });
@@ -193,9 +203,9 @@ export function buildStages(outline, functions, debug) {
     }
 
     functions.forEach((fn, fnIndex) => {
-        rows.air.push(row({ kind: "function", text: `${fn.name}:` }));
-        rows.mir.push(row({ kind: "function", text: `${fn.name}:` }));
-        rows.asm.push(row({ kind: "function", text: `${fn.name}:` }));
+        for (const stage of /** @type {Array<StageName>} */ (["air", "mir", "assembly"])) {
+            rows[stage].push(row({ kind: "function", text: `${fn.name}:` }));
+        }
 
         for (const instruction of fn.air) {
             const { text, depth } = instruction;
@@ -204,7 +214,7 @@ export function buildStages(outline, functions, debug) {
                 continue;
             }
             const id = `air:${fnIndex}:${instruction.id}`;
-            const span = instruction.span === null ? null : spanKey(instruction.span);
+            const span = spanKey(instruction.span);
             const parents = instruction.zir === null ? [] : [`zir:${instruction.zir}`];
             nodes.set(id, { stage: "air", parents, span, text, name: instruction.tag });
             if (instruction.debug && !debug) continue;
@@ -213,7 +223,7 @@ export function buildStages(outline, functions, debug) {
 
         for (const instruction of fn.mir) {
             const id = `mir:${fnIndex}:${instruction.id}`;
-            const span = instruction.span === null ? null : spanKey(instruction.span);
+            const span = spanKey(instruction.span);
             const parents = instruction.air === null ? [] : [`air:${fnIndex}:${instruction.air}`];
             // ? One MIR instruction can print as several lines, which arrive as rows of one id.
             const before = nodes.get(id)?.text;
@@ -227,15 +237,15 @@ export function buildStages(outline, functions, debug) {
         fn.assembly.forEach((instruction, index) => {
             const { text, mnemonic } = instruction;
             if (instruction.mir === null) {
-                rows.asm.push(row({ kind: "label", text }));
+                rows.assembly.push(row({ kind: "label", text }));
                 return;
             }
-            const id = `asm:${fnIndex}:${index}`;
+            const id = `assembly:${fnIndex}:${index}`;
             const mir = `mir:${fnIndex}:${instruction.mir}`;
-            const span = instruction.span === null ? null : spanKey(instruction.span);
-            nodes.set(id, { stage: "asm", parents: [mir], span, text, name: mnemonic });
+            const span = spanKey(instruction.span);
+            nodes.set(id, { stage: "assembly", parents: [mir], span, text, name: mnemonic });
             const outside = (nodes.get(mir)?.parents.length ?? 0) === 0;
-            rows.asm.push(row({ text, node: id, span, depth: 1, outside }));
+            rows.assembly.push(row({ text, node: id, span, depth: 1, outside }));
         });
     });
 

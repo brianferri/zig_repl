@@ -47,7 +47,7 @@ export function levelCurve(from, to) {
  * @param {number} dy
  * @returns {Cubic} `curve` moved down by `dy`.
  */
-export function shifted(curve, dy) {
+function shifted(curve, dy) {
     /** @param {Point} point */
     const move = (point) => ({ x: point.x, y: point.y + dy });
     return {
@@ -62,7 +62,7 @@ export function shifted(curve, dy) {
  * @param {Cubic} curve
  * @returns {Cubic} `curve` traced from its end to its start.
  */
-export function reversed(curve) {
+function reversed(curve) {
     return {
         start: curve.end,
         control1: curve.control2,

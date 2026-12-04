@@ -3,16 +3,21 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { Wasi } from "../public/wasi.js";
+import type { Connection, ListenerHost } from "../public/wasi.js";
 
 type Syscall = (...args: Array<number | bigint>) => number;
 
 const ERRNO = {
     SUCCESS: 0,
+    ADDRINUSE: 3,
+    ADDRNOTAVAIL: 4,
+    AFNOSUPPORT: 5,
     BADF: 8,
     EXIST: 20,
     FAULT: 21,
     INVAL: 28,
     ISDIR: 31,
+    NETDOWN: 38,
     NOENT: 44,
     NOTDIR: 54,
     NOTEMPTY: 55,
@@ -21,6 +26,9 @@ const ERRNO = {
 
 const OFLAGS = { CREAT: 1, DIRECTORY: 2, EXCL: 4, TRUNC: 8 } as const;
 const FDFLAGS_APPEND = 1;
+const RIGHTS_FD_READ = 1n << 1n;
+const RIGHTS_FD_WRITE = 1n << 6n;
+const RIGHTS_PATH_OPEN = 1n << 13n;
 const CACHE_FD = 4;
 
 // Fixed places in the guest's memory for results, `iovec`s, paths and data.
@@ -41,12 +49,75 @@ interface Directory {
     used: number;
 }
 
-function guestNew(): Guest {
-    const wasi = new Wasi();
+function guestNew(listener?: ListenerHost): Guest {
+    const wasi = new Wasi({ listener });
     const memory = new WebAssembly.Memory({ initial: 4 });
     wasi.setMemory(memory);
-    const imports = wasi.imports() as Record<string, Syscall>;
+    const imports = { ...wasi.imports(), ...wasi.wasixImports() } as Record<string, Syscall>;
     return { memory, call: (name, ...args) => imports[name](...args) };
+}
+
+/** A host whose connections are queued in `queued` by port, recording what the program asks. */
+interface Host extends ListenerHost {
+    listened: Array<[number, number]>;
+    stoppedListening: Array<number>;
+    queued: Map<number, Array<Connection>>;
+    closed: Array<number>;
+}
+
+function hostNew(): Host {
+    const host: Host = {
+        listened: [],
+        stoppedListening: [],
+        queued: new Map(),
+        closed: [],
+        listen(port, backlog) {
+            host.listened.push([port, backlog]);
+        },
+        stopListening(port) {
+            host.stoppedListening.push(port);
+        },
+        accept(port) {
+            const connection = host.queued.get(port)?.shift();
+            assert.ok(connection !== undefined);
+            return connection;
+        },
+        pending: (port) => (host.queued.get(port)?.length ?? 0) > 0,
+        waitPending() {
+            assert.fail("the tests queue connections before polling");
+        },
+        send() {
+            assert.fail("the tests don't write to connections");
+        },
+        close(id) {
+            host.closed.push(id);
+        }
+    };
+    return host;
+}
+
+const ADDRESS_FAMILY = { INET4: 1, INET6: 2 } as const;
+const ADDR_PORT = 0x3000;
+
+/** Opens a TCP socket of `family` and returns its descriptor. */
+function socketOpen(guest: Guest, family: number = ADDRESS_FAMILY.INET4): number {
+    assert.equal(guest.call("sock_open", family, 1, 0, RESULT), ERRNO.SUCCESS);
+    return view(guest).getUint32(RESULT, true);
+}
+
+/** Writes an `addr_port` at `ADDR_PORT` and binds `fd` to it. */
+function bind(guest: Guest, fd: number, family: number, address: Array<number>, port: number): number {
+    new Uint8Array(guest.memory.buffer).fill(0, ADDR_PORT, ADDR_PORT + 110);
+    view(guest).setUint8(ADDR_PORT, family);
+    view(guest).setUint16(ADDR_PORT + 2, port, true);
+    new Uint8Array(guest.memory.buffer).set(address, ADDR_PORT + 4);
+    return guest.call("sock_bind", fd, ADDR_PORT);
+}
+
+/** The port `sock_addr_local` reports for `fd`. */
+function portLocal(guest: Guest, fd: number): number {
+    assert.equal(guest.call("sock_addr_local", fd, ADDR_PORT), ERRNO.SUCCESS);
+    return view(guest).getUint16(ADDR_PORT + 2, true);
 }
 
 function view(guest: Guest): DataView {
@@ -246,6 +317,38 @@ await describe("wasi", async () => {
         assert.equal(read(guest, "log"), "first second");
     });
 
+    await test("a descriptor's rights gate the calls that need them and what it opens", () => {
+        const guest = guestNew();
+        const file = open(guest, "file", OFLAGS.CREAT);
+        const readOnly = guest.call("fd_fdstat_set_rights", file, RIGHTS_FD_READ, 0n);
+        assert.equal(readOnly, ERRNO.SUCCESS);
+        const [dataAddress, dataLength] = put(guest, DATA, "data");
+        view(guest).setUint32(IOVEC, dataAddress, true);
+        view(guest).setUint32(IOVEC + 4, dataLength, true);
+        assert.equal(guest.call("fd_write", file, IOVEC, 1, RESULT), ERRNO.NOTCAPABLE);
+        const widened = guest.call("fd_fdstat_set_rights", file, RIGHTS_FD_WRITE, 0n);
+        assert.equal(widened, ERRNO.NOTCAPABLE);
+
+        assert.equal(mkdir(guest, "sub"), ERRNO.SUCCESS);
+        create(guest, "sub/inner");
+        const directory = open(guest, "sub", OFLAGS.DIRECTORY);
+        const narrowed = [RIGHTS_PATH_OPEN, RIGHTS_FD_READ] as const;
+        assert.equal(guest.call("fd_fdstat_set_rights", directory, ...narrowed), ERRNO.SUCCESS);
+        const path = put(guest, PATH, "inner");
+        function openInner(oflags: number, rights: bigint): number {
+            return guest.call("path_open", directory, 0, ...path, oflags, rights, 0n, 0, RESULT);
+        }
+        assert.equal(guest.call("path_unlink_file", directory, ...path), ERRNO.NOTCAPABLE);
+        assert.equal(openInner(OFLAGS.CREAT, 0n), ERRNO.NOTCAPABLE);
+        assert.equal(openInner(0, RIGHTS_FD_WRITE), ERRNO.NOTCAPABLE);
+        assert.equal(openInner(0, RIGHTS_FD_READ), ERRNO.SUCCESS);
+
+        const opened = view(guest).getUint32(RESULT, true);
+        assert.equal(guest.call("fd_fdstat_get", opened, BUFFER), ERRNO.SUCCESS);
+        assert.equal(view(guest).getBigUint64(BUFFER + 8, true), RIGHTS_FD_READ);
+        assert.equal(guest.call("fd_write", opened, IOVEC, 1, RESULT), ERRNO.NOTCAPABLE);
+    });
+
     await test("random_get fills a buffer larger than one getRandomValues call", () => {
         const guest = guestNew();
         const length = 100000;
@@ -305,5 +408,59 @@ await describe("wasi", async () => {
         const milliseconds = Number(view(guest).getBigUint64(RESULT, true) / 1_000_000n);
         assert.ok(Math.abs(milliseconds - Date.now()) < 1000);
         assert.equal(guest.call("clock_time_get", 2, 1n, RESULT), ERRNO.INVAL);
+    });
+
+    await test("sock_open fails with NETDOWN when the host can't supply connections", () => {
+        const guest = guestNew();
+        assert.equal(guest.call("sock_open", ADDRESS_FAMILY.INET4, 1, 0, RESULT), ERRNO.NETDOWN);
+    });
+
+    await test("sockets bind the ports they ask for, once each, and port 0 to a dynamic one", () => {
+        const host = hostNew();
+        const guest = guestNew(host);
+        const first = socketOpen(guest);
+        const second = socketOpen(guest);
+        const dynamic = socketOpen(guest, ADDRESS_FAMILY.INET6);
+
+        assert.equal(bind(guest, first, ADDRESS_FAMILY.INET4, [0, 0, 0, 0], 8080), ERRNO.SUCCESS);
+        assert.equal(bind(guest, first, ADDRESS_FAMILY.INET4, [0, 0, 0, 0], 8081), ERRNO.INVAL);
+        assert.equal(bind(guest, second, ADDRESS_FAMILY.INET4, [127, 0, 0, 1], 8080), ERRNO.ADDRINUSE);
+        assert.equal(bind(guest, dynamic, ADDRESS_FAMILY.INET6, [], 0), ERRNO.SUCCESS);
+        assert.equal(portLocal(guest, first), 8080);
+        assert.equal(portLocal(guest, dynamic), 49152);
+
+        assert.equal(guest.call("sock_listen", first, 0), ERRNO.SUCCESS);
+        assert.deepEqual(host.listened, [[8080, 1]]);
+        assert.equal(guest.call("fd_close", first), ERRNO.SUCCESS);
+        assert.deepEqual(host.stoppedListening, [8080]);
+        assert.equal(bind(guest, second, ADDRESS_FAMILY.INET4, [127, 0, 0, 1], 8080), ERRNO.SUCCESS);
+    });
+
+    await test("sockets bind only unspecified and loopback addresses of their own family", () => {
+        const guest = guestNew(hostNew());
+        const fd = socketOpen(guest);
+        assert.equal(bind(guest, fd, ADDRESS_FAMILY.INET4, [10, 0, 0, 1], 80), ERRNO.ADDRNOTAVAIL);
+        assert.equal(bind(guest, fd, ADDRESS_FAMILY.INET6, [], 80), ERRNO.AFNOSUPPORT);
+        assert.equal(bind(guest, fd, ADDRESS_FAMILY.INET4, [127, 1, 2, 3], 80), ERRNO.SUCCESS);
+    });
+
+    await test("listening binds an unbound socket, and accept takes its port's connections", () => {
+        const host = hostNew();
+        const guest = guestNew(host);
+        const fd = socketOpen(guest);
+        assert.equal(guest.call("sock_accept", fd, 0, RESULT), ERRNO.INVAL);
+        assert.equal(guest.call("sock_listen", fd, 128), ERRNO.SUCCESS);
+        assert.deepEqual(host.listened, [[49152, 128]]);
+
+        const request = new TextEncoder().encode("GET / HTTP/1.1\r\n\r\n");
+        host.queued.set(49152, [ { id: 1, request } ]);
+        assert.equal(guest.call("sock_accept", fd, 0, RESULT), ERRNO.SUCCESS);
+        const accepted = view(guest).getUint32(RESULT, true);
+        view(guest).setUint32(IOVEC, BUFFER, true);
+        view(guest).setUint32(IOVEC + 4, 256, true);
+        assert.equal(guest.call("fd_read", accepted, IOVEC, 1, RESULT), ERRNO.SUCCESS);
+        assert.equal(view(guest).getUint32(RESULT, true), request.length);
+        assert.equal(guest.call("fd_close", accepted), ERRNO.SUCCESS);
+        assert.deepEqual(host.closed, [1]);
     });
 });

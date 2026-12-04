@@ -5,7 +5,7 @@ import { band, levelCurve } from "./geometry.js";
 import { ROW_PITCH } from "./rows.js";
 
 /** The width of a gutter, in px (see `#stages-grid`). */
-export const RIBBON_WIDTH = 56;
+const RIBBON_WIDTH = 56;
 /** How thick a ribbon is, in px. */
 const RIBBON_THICKNESS = 10;
 

@@ -1,6 +1,6 @@
 // Notes on what an instruction does, shown when a picked chain reaches it. Each note is a
 // Markdown file named after the instruction, in a folder per instruction set: `notes/air/<tag>.md`
-// for AIR, `notes/<arch>/<mnemonic>.md` for assembly. An instruction without a file has no note.
+// for AIR, `notes/<arch>/<mnemonic>.md` for assembly. Only an instruction with a file has a note.
 //
 // A note opens with a heading spelling the instruction's name out, its letters in bold, and quotes
 // its manual: the compiler's doc comment for AIR, and for assembly the architecture manual's entry,
@@ -8,10 +8,12 @@
 // that takes: `#` headings, paragraphs, `>` quotes, `-` lists, `|` tables (`\|` inside a cell),
 // `inline code`, `**bold**`, links, and fenced code blocks.
 //
-// A link to another note, a relative `.md` address, opens that note in place: a paragraph holding
+// A link to another note, a relative `.md` address, opens that note in place: a paragraph made of
 // only the link embeds it as the note renders, and a link inside text expands it on a click. A
 // block fenced as `zig` is a live example: it shows as an editable snippet with the result of
 // evaluating it beneath, and evaluates again on each edit.
+
+import { requestSequence } from "../dom.js";
 
 /** Where the notes live; a link to a note resolves only inside it. */
 const NOTES_ROOT = new URL("./notes/", import.meta.url);
@@ -146,7 +148,7 @@ function noteLink(label, url, context) {
             return;
         }
         const block = link.closest("article > *");
-        void context.open(url, context.depth + 1).then((note) => {
+        void context.open(url, context.depth + 1).catch(failureElement).then((note) => {
             if (note === null || block === null || expanded !== null) return;
             expanded = note;
             block.after(note);
@@ -221,14 +223,13 @@ function exampleElement(text, run) {
     result.className = "note-result";
     example.append(snippet, result);
 
-    /** Counts evaluations, so a result that arrives after a newer edit is dropped. */
-    let request = 0;
+    /** Starts an evaluation; a result that arrives after a newer edit is dropped. */
+    const startEvaluation = requestSequence();
     const evaluate = async () => {
-        request += 1;
-        const current = request;
+        const isLatest = startEvaluation();
         result.textContent = "...";
         const shown = (await run(snippet.value)).trim();
-        if (current === request) result.textContent = shown;
+        if (isLatest()) result.textContent = shown;
     };
     /** @type {number | undefined} */
     let timer;
@@ -249,10 +250,20 @@ function exampleElement(text, run) {
 function embedElement(url, context) {
     const embed = document.createElement("div");
     embed.className = "note-embed";
-    void context.open(url, context.depth + 1).then((note) => {
+    void context.open(url, context.depth + 1).catch(failureElement).then((note) => {
         if (note !== null) embed.append(note);
     });
     return embed;
+}
+
+/**
+ * @param {unknown} error
+ * @returns {HTMLElement} a paragraph saying why a note failed to load, in the note's place.
+ */
+function failureElement(error) {
+    const failure = document.createElement("p");
+    failure.textContent = `the note failed to load: ${String(error)}`;
+    return failure;
 }
 
 /**
@@ -302,7 +313,8 @@ function blockElement(block, context) {
 
 /**
  * Starts loading notes. Each note's text loads once. The note of an instruction renders once, on
- * its first request, so a live example holds its edits and evaluates only when edited.
+ * its first request, so a live example stores its edits and evaluates only when edited. A note
+ * that fails to load shows why, and loads again on its next request.
  * @param {(snippet: string) => Promise<string>} run - evaluates a live example's snippet.
  * @returns {{ note: (set: string, name: string) => Promise<HTMLElement | null> }}
  */
@@ -313,15 +325,34 @@ export function startNotes(run) {
     const instructions = new Map();
 
     /**
+     * @template T
+     * @param {Map<string, Promise<T>>} loaded
      * @param {URL} url
-     * @returns {Promise<string | null>}
+     * @param {() => Promise<T>} load
+     * @returns {Promise<T>} what `load` returned on the first request for `url` that didn't fail.
+     */
+    function loadOnce(loaded, url, load) {
+        const existing = loaded.get(url.href);
+        if (existing !== undefined) return existing;
+        const pending = load();
+        loaded.set(url.href, pending);
+        pending.catch(() => {
+            if (loaded.get(url.href) === pending) loaded.delete(url.href);
+        });
+        return pending;
+    }
+
+    /**
+     * @param {URL} url
+     * @returns {Promise<string | null>} the note's text, or null when there is no note at `url`.
      */
     function text(url) {
-        const existing = texts.get(url.href);
-        if (existing !== undefined) return existing;
-        const pending = fetch(url).then((response) => (response.ok ? response.text() : null));
-        texts.set(url.href, pending);
-        return pending;
+        return loadOnce(texts, url, async () => {
+            const response = await fetch(url);
+            if (response.status === 404) return null;
+            if (!response.ok) throw new Error(`${url.pathname}: ${response.status}`);
+            return response.text();
+        });
     }
 
     /**
@@ -344,11 +375,7 @@ export function startNotes(run) {
         note(set, name) {
             if (!NAME.test(set) || !NAME.test(name)) return Promise.resolve(null);
             const url = new URL(`${set}/${name}.md`, NOTES_ROOT);
-            const existing = instructions.get(url.href);
-            if (existing !== undefined) return existing;
-            const pending = open(url, 0);
-            instructions.set(url.href, pending);
-            return pending;
+            return loadOnce(instructions, url, () => open(url, 0)).catch(failureElement);
         },
     };
 }

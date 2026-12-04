@@ -6,6 +6,9 @@
     --crust: #100f0d;
     --surface0: #2a2825;
     --surface1: #3b3833;
+    /* The line between regions, and the frame around a control. */
+    --divider: 1px solid var(--surface0);
+    --control-border: var(--control-border);
     --text: #eae6df;
     --subtext: #b6b0a6;
     --overlay: #746f66;
@@ -50,7 +53,7 @@ nav {
     padding: 0 1rem;
     height: 3rem;
     background: var(--crust);
-    border-bottom: 1px solid var(--surface0);
+    border-bottom: var(--divider);
     flex: 0 0 auto;
 }
 
@@ -84,7 +87,7 @@ nav select {
     appearance: none;
     margin-left: auto;
     background: transparent;
-    border: 1px solid var(--surface1);
+    border: var(--control-border);
     border-radius: 4px;
     color: var(--subtext);
     font: inherit;
@@ -143,7 +146,7 @@ main {
 #repl-form {
     display: flex;
     align-items: flex-start;
-    border-top: 1px solid var(--surface0);
+    border-top: var(--divider);
     background: var(--mantle);
 }
 
@@ -191,7 +194,7 @@ main {
 #out-result {
     margin: 0;
     padding: 0.5rem 1rem;
-    border-top: 1px solid var(--surface0);
+    border-top: var(--divider);
     color: var(--green);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -209,7 +212,7 @@ main {
     flex-direction: column;
     gap: 0.9rem;
     padding: 1rem;
-    border-top: 1px solid var(--surface0);
+    border-top: var(--divider);
 }
 
 #explain-source {
@@ -247,7 +250,7 @@ main {
 
 #explain-notes:not(:empty) {
     padding-top: 0.9rem;
-    border-top: 1px solid var(--surface0);
+    border-top: var(--divider);
 }
 
 /* A note on an instruction (see `explorer/notes.js`). */
@@ -312,7 +315,7 @@ main {
 .note th,
 .note td {
     padding: 0.2rem 0.5rem;
-    border: 1px solid var(--surface0);
+    border: var(--divider);
     text-align: left;
     vertical-align: top;
 }
@@ -322,7 +325,7 @@ main {
     width: 100%;
     box-sizing: border-box;
     padding: 0.4rem 0.6rem;
-    border: 1px solid var(--surface1);
+    border: var(--control-border);
     border-radius: 6px 6px 0 0;
     background: var(--base);
     color: var(--text);
@@ -333,7 +336,7 @@ main {
 .note-result {
     margin: 0;
     padding: 0.4rem 0.6rem;
-    border: 1px solid var(--surface1);
+    border: var(--control-border);
     border-top: 0;
     border-radius: 0 0 6px 6px;
     color: var(--green);
@@ -402,7 +405,7 @@ main {
 .gutter-col {
     width: 5px;
     cursor: col-resize;
-    border-left: 1px solid var(--surface0);
+    border-left: var(--divider);
 }
 
 #stages {
@@ -419,7 +422,7 @@ main {
     align-items: center;
     gap: 1.25rem;
     padding: 0.5rem 1rem;
-    border-bottom: 1px solid var(--surface0);
+    border-bottom: var(--divider);
     font-size: 13px;
     color: var(--subtext);
 }
@@ -436,7 +439,7 @@ main {
 
 #lower-arch {
     background: var(--base);
-    border: 1px solid var(--surface1);
+    border: var(--control-border);
     border-radius: 6px;
     color: var(--text);
     font: inherit;
@@ -607,7 +610,7 @@ main {
     display: flex;
     flex-direction: column;
     background: var(--mantle);
-    border-right: 1px solid var(--surface0);
+    border-right: var(--divider);
 }
 
 .tree-header {
@@ -619,7 +622,7 @@ main {
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--subtext);
-    border-bottom: 1px solid var(--surface0);
+    border-bottom: var(--divider);
 }
 
 .tree-header button {
@@ -649,7 +652,7 @@ main {
     list-style: none;
     margin: 0 0 0 0.7rem;
     padding-left: 0.6rem;
-    border-left: 1px solid var(--surface0);
+    border-left: var(--divider);
 }
 
 .tree-sub > li {
@@ -662,7 +665,7 @@ main {
     left: -0.6rem;
     top: 0.85em;
     width: 0.5rem;
-    border-top: 1px solid var(--surface0);
+    border-top: var(--divider);
 }
 
 .tree-sub > li:last-child::after {
@@ -675,7 +678,7 @@ main {
     background: var(--mantle);
 }
 
-summary.dir-name {
+summary.directory-name {
     padding: 0.2rem 0.4rem;
     cursor: pointer;
     color: var(--subtext);
@@ -683,11 +686,11 @@ summary.dir-name {
     user-select: none;
 }
 
-summary.dir-name:hover {
+summary.directory-name:hover {
     color: var(--text);
 }
 
-summary.dir-name::marker {
+summary.directory-name::marker {
     color: var(--overlay);
 }
 
@@ -717,7 +720,7 @@ summary.dir-name::marker {
     display: flex;
     flex-direction: column;
     background: var(--surface0);
-    border: 1px solid var(--surface1);
+    border: var(--control-border);
     border-radius: 6px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
@@ -756,7 +759,7 @@ summary.dir-name::marker {
     gap: 0.5rem;
     padding: 0.4rem 0.75rem;
     background: var(--mantle);
-    border-bottom: 1px solid var(--surface0);
+    border-bottom: var(--divider);
 }
 
 #env-active {
@@ -768,7 +771,7 @@ summary.dir-name::marker {
 #env-toolbar button {
     appearance: none;
     background: var(--surface0);
-    border: 1px solid var(--surface1);
+    border: var(--control-border);
     border-radius: 4px;
     color: var(--text);
     font: inherit;
@@ -827,7 +830,7 @@ nav button.stop + select {
     white-space: pre-wrap;
     word-break: break-word;
     background: var(--crust);
-    border-top: 1px solid var(--surface0);
+    border-top: var(--divider);
 }
 
 @media (max-width: 720px) {
@@ -839,6 +842,6 @@ nav button.stop + select {
         width: 100%;
         height: 40%;
         border-right: none;
-        border-bottom: 1px solid var(--surface0);
+        border-bottom: var(--divider);
     }
 }

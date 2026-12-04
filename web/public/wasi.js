@@ -6,7 +6,8 @@
 //
 // Every function of the interface is provided. Each one checks its arguments the way the
 // specification describes and returns an error number for anything the guest got wrong. A failed
-// assertion means the host itself is broken, and traps the guest.
+// assertion means the host itself is broken, and traps the guest. A call on a descriptor that lacks
+// one of the rights the specification ties to the call returns `NOTCAPABLE`.
 //
 // Each file and directory carries an inode number and access, modification and change times. The
 // compiler compares a file's size, inode and modification time to decide whether it changed since
@@ -16,11 +17,19 @@
 // Linear memory can grow during any call into the guest, which detaches the old `ArrayBuffer`, so
 // every view into it is taken fresh at the point of use.
 //
+// Preview 1 can only accept connections on a socket the host opened. A program opens, binds and
+// listens on its own through four calls of WASIX, an extension that the vendored standard library
+// uses to listen on WASI.
+//
 // @see https://github.com/WebAssembly/WASI/blob/main/legacy/preview1/docs.md
+// @see https://wasix.org/docs/api-reference
 
 /** The error numbers the functions return, named as in the specification's `errno` type. */
 const ERRNO = Object.freeze({
     SUCCESS: 0,
+    ADDRINUSE: 3,
+    ADDRNOTAVAIL: 4,
+    AFNOSUPPORT: 5,
     BADF: 8,
     EXIST: 20,
     FAULT: 21,
@@ -30,6 +39,7 @@ const ERRNO = Object.freeze({
     ISDIR: 31,
     MFILE: 33,
     NAMETOOLONG: 37,
+    NETDOWN: 38,
     NODEV: 43,
     NOENT: 44,
     NOSYS: 52,
@@ -37,7 +47,9 @@ const ERRNO = Object.freeze({
     NOTEMPTY: 55,
     NOTCONN: 53,
     NOTSOCK: 57,
+    NOTSUP: 58,
     PIPE: 64,
+    PROTONOSUPPORT: 66,
     PERM: 63,
     SPIPE: 70,
     NOTCAPABLE: 76,
@@ -50,11 +62,21 @@ const FILETYPE = Object.freeze({
     SOCKET_STREAM: 6,
 });
 
+/** WASIX's address families, socket types and protocols, the values `sock_open` takes. */
+const ADDRESS_FAMILY = Object.freeze({ INET4: 1, INET6: 2 });
+const SOCK_TYPE = Object.freeze({ STREAM: 1 });
+const SOCK_PROTO = Object.freeze({ IP: 0, TCP: 6 });
+
 /**
- * The descriptor the listening socket is open on, when the host gives the program one: the first
- * after standard input, output and error and the three preopened directories.
+ * The size of WASIX's `addr_port`: a family tag, a padding byte, and then the port, native endian,
+ * and the address, in network order.
  */
-export const LISTENER_FD = 6;
+const ADDR_PORT_SIZE = 110;
+/** The ports a listener bound to port 0 gets one of, the range IANA leaves for dynamic use. */
+const PORT_DYNAMIC_MIN = 49152;
+export const PORT_MAX = 65535;
+/** The most connections one socket queues, Linux's default `net.core.somaxconn`. */
+const BACKLOG_MAX = 4096;
 
 const RIFLAGS = Object.freeze({ RECV_PEEK: 1, ALL: 0x3 });
 const SDFLAGS = Object.freeze({ WR: 2, ALL: 0x3 });
@@ -69,8 +91,40 @@ const EVENTTYPE = Object.freeze({ CLOCK: 0, FD_READ: 1, FD_WRITE: 2 });
 const SUBCLOCKFLAGS = Object.freeze({ ABSTIME: 1 });
 const ADVICE_MAX = 5;
 
-/** The 30 rights the specification defines, from `FD_DATASYNC` to `SOCK_ACCEPT`. */
-const RIGHTS_ALL = (1n << 30n) - 1n;
+/** The rights a descriptor carries, named as in the specification's `rights` type. */
+const RIGHTS = Object.freeze({
+    FD_DATASYNC: 1n << 0n,
+    FD_READ: 1n << 1n,
+    FD_SEEK: 1n << 2n,
+    FD_FDSTAT_SET_FLAGS: 1n << 3n,
+    FD_SYNC: 1n << 4n,
+    FD_TELL: 1n << 5n,
+    FD_WRITE: 1n << 6n,
+    FD_ADVISE: 1n << 7n,
+    FD_ALLOCATE: 1n << 8n,
+    PATH_CREATE_DIRECTORY: 1n << 9n,
+    PATH_CREATE_FILE: 1n << 10n,
+    PATH_LINK_SOURCE: 1n << 11n,
+    PATH_LINK_TARGET: 1n << 12n,
+    PATH_OPEN: 1n << 13n,
+    FD_READDIR: 1n << 14n,
+    PATH_READLINK: 1n << 15n,
+    PATH_RENAME_SOURCE: 1n << 16n,
+    PATH_RENAME_TARGET: 1n << 17n,
+    PATH_FILESTAT_GET: 1n << 18n,
+    PATH_FILESTAT_SET_SIZE: 1n << 19n,
+    PATH_FILESTAT_SET_TIMES: 1n << 20n,
+    FD_FILESTAT_GET: 1n << 21n,
+    FD_FILESTAT_SET_SIZE: 1n << 22n,
+    FD_FILESTAT_SET_TIMES: 1n << 23n,
+    PATH_SYMLINK: 1n << 24n,
+    PATH_REMOVE_DIRECTORY: 1n << 25n,
+    PATH_UNLINK_FILE: 1n << 26n,
+    POLL_FD_READWRITE: 1n << 27n,
+    SOCK_SHUTDOWN: 1n << 28n,
+    SOCK_ACCEPT: 1n << 29n,
+    ALL: (1n << 30n) - 1n,
+});
 
 const IOVEC_SIZE = 8;
 const FILESTAT_SIZE = 64;
@@ -127,7 +181,11 @@ const textDecoderStrict = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * A directory: its entries by name, and the cookie its next entry gets.
- * @typedef {Inode & { type: "dir", children: Map<string, Entry>, cookieNext: bigint }} Directory
+ * @typedef {Inode & {
+ *   type: "directory",
+ *   children: Map<string, Entry>,
+ *   cookieNext: bigint,
+ * }} Directory
  */
 
 /**
@@ -137,26 +195,41 @@ const textDecoderStrict = new TextDecoder("utf-8", { fatal: true });
  */
 
 /**
- * A connection the host hands the program through its listening socket: the id the host matches
- * the program's writes by, and the bytes of the request it carries.
+ * A connection the host hands the program through one of its listening sockets: the id the host
+ * matches the program's writes by, and the bytes of the request it carries.
  * @typedef {object} Connection
  * @property {number} id
  * @property {Uint8Array} request
  */
 
 /**
- * The host's side of the listening socket. `accept` blocks until a connection arrives and returns
- * it; `send` and `close` carry the program's writes on a connection, and its end, back to the
- * host.
+ * The host's side of the program's listening sockets, which it tells apart by port. `listen`
+ * starts queueing the connections sent to a port, up to `backlog` of them, and `stopListening`
+ * stops and refuses the ones still queued. `accept` blocks until a connection sent to the port
+ * arrives and returns it; `send` and `close` carry the program's writes on a connection, and its
+ * end, back to the host.
  * @typedef {object} ListenerHost
- * @property {() => Connection} accept
+ * @property {(port: number, backlog: number) => void} listen
+ * @property {(port: number) => void} stopListening
+ * @property {(port: number) => Connection} accept
+ * @property {(port: number) => boolean} pending - whether a connection sent to the port waits, so
+ *   `accept` returns at once.
+ * @property {(timeout: number) => void} waitPending - blocks until a connection arrives for any
+ *   port, or for `timeout` milliseconds (`Infinity` for no limit).
  * @property {(id: number, chunk: Uint8Array) => void} send
  * @property {(id: number) => void} close
  */
 
 /**
- * The listening socket the host gives the program, on `LISTENER_FD`.
- * @typedef {Inode & { type: "listener", host: ListenerHost }} Listener
+ * A socket the program opened with `sock_open`: its address family, and once bound, its address
+ * and port. Once listening, `sock_accept` takes the connections sent to its port.
+ * @typedef {Inode & {
+ *   type: "listener",
+ *   family: number,
+ *   address: Uint8Array | null,
+ *   port: number | null,
+ *   listening: boolean,
+ * }} Listener
  */
 
 /**
@@ -286,8 +359,8 @@ let waitCell = typeof SharedArrayBuffer === "function"
 
 /**
  * Returns once the monotonic clock reaches `deadline`, in nanoseconds. The guest is synchronous,
- * so the host thread blocks: it waits on `waitCell` where it may, and spins on the clock on a
- * browser's main thread, where `Atomics.wait` throws.
+ * so the host thread blocks: it waits on `waitCell` where `Atomics.wait` works, a worker of a
+ * cross-origin isolated page, and spins on the clock everywhere else, the one way left to block.
  * @param {bigint} deadline
  */
 function block(deadline) {
@@ -306,12 +379,23 @@ function block(deadline) {
     }
 }
 
+/** The program's exit through `proc_exit`, thrown out of the guest to the host that started it. */
+export class ProcExit extends Error {
+    /** @param {number} code - the exit code. */
+    constructor(code) {
+        super(`the program exited with code ${code}`);
+        this.name = "ProcExit";
+        /** @readonly */
+        this.code = code;
+    }
+}
+
 export class Wasi {
     /**
      * @param {{ onOutput?: (chunk: Uint8Array) => void, listener?: ListenerHost }} [options] -
-     *   `onOutput` receives each write to standard output and error as it happens; without it,
-     *   the writes are collected for `captured`. With `listener`, the program has a listening
-     *   socket on `LISTENER_FD` whose connections the host supplies.
+     *   `onOutput` receives each write to standard output and error as it happens; when it is
+     *   absent, the writes are discarded. With `listener`, the program can listen on sockets,
+     *   whose connections the host supplies. Otherwise `sock_open` fails with `NETDOWN`.
      */
     constructor(options = {}) {
         /** @type {WebAssembly.Memory | null} */
@@ -321,14 +405,7 @@ export class Wasi {
         /** The most recent modification time handed out, so the next is strictly later. */
         this.timestampLast = 0n;
 
-        /**
-         * The bytes a program writes to standard output and error, when `onOutput` is absent.
-         * @type {Array<Uint8Array>}
-         */
-        this.output = [];
-        /** @param {Uint8Array} chunk */
-        const collect = (chunk) => this.output.push(chunk);
-        const sink = options.onOutput ?? collect;
+        const sink = options.onOutput ?? null;
 
         this.root = this.createDirectory();
         this.link(this.root, "lib", this.createDirectory());
@@ -336,34 +413,22 @@ export class Wasi {
 
         /** @type {Map<number, Descriptor>} */
         this.descriptors = new Map();
-        this.open(0, this.createCharacterDevice(null), null);
-        this.open(1, this.createCharacterDevice(sink), null);
-        this.open(2, this.createCharacterDevice(sink), null);
+        this.open(0, this.createCharacterDevice(null), 0, null, RIGHTS.ALL);
+        this.open(1, this.createCharacterDevice(sink), 0, null, RIGHTS.ALL);
+        this.open(2, this.createCharacterDevice(sink), 0, null, RIGHTS.ALL);
         for (const [index, preopen] of PREOPENS.entries()) {
             const node = this.lookup(preopen);
-            assert(node !== null && node.type === "dir");
-            this.open(3 + index, node, preopen);
+            assert(node !== null && node.type === "directory");
+            this.open(3 + index, node, 0, preopen, RIGHTS.ALL);
         }
-        if (options.listener !== undefined) {
-            assert(LISTENER_FD === 3 + PREOPENS.length);
-            /** @type {Listener} */
-            const listener = { ...this.createInode(), type: "listener", host: options.listener };
-            this.open(LISTENER_FD, listener, null);
-        }
-    }
 
-    /** @returns {string} the program's captured standard output and error, decoded as text. */
-    captured() {
-        let total = 0;
-        for (const chunk of this.output) total += chunk.length;
-
-        const all = new Uint8Array(total);
-        let offset = 0;
-        for (const chunk of this.output) {
-            all.set(chunk, offset);
-            offset += chunk.length;
-        }
-        return new TextDecoder().decode(all);
+        this.listenerHost = options.listener ?? null;
+        /**
+         * The ports the program's sockets are bound to. A port is free again as soon as its
+         * socket closes.
+         * @type {Set<number>}
+         */
+        this.ports = new Set();
     }
 
     /** @param {WebAssembly.Memory} memory - the guest's exported linear memory. */
@@ -391,7 +456,7 @@ export class Wasi {
         /** @type {Node} */
         let node = this.root;
         for (const name of components(path)) {
-            if (node.type !== "dir") return null;
+            if (node.type !== "directory") return null;
 
             const entry = node.children.get(name);
             if (entry === undefined) return null;
@@ -468,7 +533,7 @@ export class Wasi {
             assert(entry !== undefined);
 
             const { node } = entry;
-            if (node.type === "dir" && node.children.size > 0) {
+            if (node.type === "directory" && node.children.size > 0) {
                 const [first] = node.children.keys();
                 pending.push([node, first]);
                 continue;
@@ -512,7 +577,7 @@ export class Wasi {
      */
     list(path) {
         const directory = this.lookup(path);
-        if (directory === null || directory.type !== "dir") return [];
+        if (directory === null || directory.type !== "directory") return [];
 
         /** @type {Array<FsEntry>} */
         const entries = [];
@@ -526,8 +591,9 @@ export class Wasi {
 
             const [name, { node }] = step.value;
             const entryPath = top.prefix === "" ? name : `${top.prefix}/${name}`;
-            entries.push({ path: entryPath, kind: node.type === "dir" ? "directory" : "file" });
-            if (node.type !== "dir") continue;
+            const kind = node.type === "directory" ? "directory" : "file";
+            entries.push({ path: entryPath, kind });
+            if (node.type !== "directory") continue;
             stack.push({ prefix: entryPath, iterator: node.children.entries() });
         }
         return entries;
@@ -551,7 +617,7 @@ export class Wasi {
                 directory = created;
                 continue;
             }
-            if (entry.node.type !== "dir") return null;
+            if (entry.node.type !== "directory") return null;
             directory = entry.node;
         }
         return directory;
@@ -573,7 +639,7 @@ export class Wasi {
 
     /** @returns {Directory} an empty directory. */
     createDirectory() {
-        return { ...this.createInode(), type: "dir", children: new Map(), cookieNext: 0n };
+        return { ...this.createInode(), type: "directory", children: new Map(), cookieNext: 0n };
     }
 
     /**
@@ -671,7 +737,7 @@ export class Wasi {
         for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
             if (next === target) return true;
             for (const { node } of next.children.values()) {
-                if (node.type === "dir") pending.push(node);
+                if (node.type === "directory") pending.push(node);
             }
         }
         return false;
@@ -680,23 +746,40 @@ export class Wasi {
     // --- descriptors ---
 
     /**
-     * Opens descriptor `fd` on `node`, with every right.
+     * Opens descriptor `fd` on `node`, with `rights` as both its base and inheriting rights.
      * @param {number} fd
      * @param {Node} node
+     * @param {number} fdflags
      * @param {string | null} preopen
+     * @param {bigint} rights
      */
-    open(fd, node, preopen) {
+    open(fd, node, fdflags, preopen, rights) {
         assert(!this.descriptors.has(fd));
         assert(this.descriptors.size < DESCRIPTOR_COUNT_MAX);
+        assert((fdflags & ~FDFLAGS.ALL) === 0);
+        assert((rights & ~RIGHTS.ALL) === 0n);
 
         this.descriptors.set(fd, {
             node,
             offset: 0,
-            fdflags: 0,
-            rightsBase: RIGHTS_ALL,
-            rightsInheriting: RIGHTS_ALL,
+            fdflags,
+            rightsBase: rights,
+            rightsInheriting: rights,
             preopen,
         });
+    }
+
+    /**
+     * @param {number} fd
+     * @param {bigint} rights - the rights the call needs.
+     * @returns {Descriptor | number} the descriptor open as `fd`, `BADF` when none is, or
+     *   `NOTCAPABLE` when it lacks one of `rights`.
+     */
+    descriptorAt(fd, rights) {
+        const descriptor = this.descriptors.get(fd);
+        if (descriptor === undefined) return ERRNO.BADF;
+        if ((descriptor.rightsBase & rights) !== rights) return ERRNO.NOTCAPABLE;
+        return descriptor;
     }
 
     /** @returns {number | null} the lowest free descriptor, or null when every one is open. */
@@ -753,14 +836,15 @@ export class Wasi {
      * Resolves the path at `path` against the directory open as `fd`. The path stays inside that
      * directory: an absolute path, or a `..` above it, returns `NOTCAPABLE`.
      * @param {number} fd
+     * @param {bigint} rights - the rights the call needs on the directory.
      * @param {number} path - the address of the path's bytes.
      * @param {number} pathLen
      * @returns {Resolved | number} the resolved path, or the error number for an invalid one.
      */
-    resolve(fd, path, pathLen) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
-        if (descriptor.node.type !== "dir") return ERRNO.NOTDIR;
+    resolve(fd, rights, path, pathLen) {
+        const descriptor = this.descriptorAt(fd, rights);
+        if (typeof descriptor === "number") return descriptor;
+        if (descriptor.node.type !== "directory") return ERRNO.NOTDIR;
         if (pathLen > PATH_LEN_MAX) return ERRNO.NAMETOOLONG;
         if (!this.memoryContains(path, pathLen)) return ERRNO.FAULT;
 
@@ -775,7 +859,12 @@ export class Wasi {
         if (text.startsWith("/")) return ERRNO.NOTCAPABLE;
 
         const directoryRequired = text.endsWith("/");
-        const names = text.split("/").filter((name) => name !== "" && name !== ".");
+        // ? A `.` before the last name steps nowhere, and a last `.` names the directory itself,
+        // which calls on an entry reject as the kernel does for `rmdir("dir/.")`.
+        const components = text.split("/").filter((name) => name !== "");
+        const names = components.filter(
+            (name, index) => name !== "." || index === components.length - 1,
+        );
         for (const name of names) {
             if (textEncoder.encode(name).length > NAME_LEN_MAX) return ERRNO.NAMETOOLONG;
         }
@@ -792,7 +881,7 @@ export class Wasi {
             }
             const entry = walked[walked.length - 1].children.get(name);
             if (entry === undefined) return ERRNO.NOENT;
-            if (entry.node.type !== "dir") return ERRNO.NOTDIR;
+            if (entry.node.type !== "directory") return ERRNO.NOTDIR;
             walked.push(entry.node);
         }
 
@@ -808,29 +897,49 @@ export class Wasi {
         const parent = walked[walked.length - 1];
         const entry = parent.children.get(name);
         const node = entry === undefined ? null : entry.node;
-        if (directoryRequired && node !== null && node.type !== "dir") return ERRNO.NOTDIR;
+        if (directoryRequired && node !== null && node.type !== "directory") return ERRNO.NOTDIR;
         return { parent, name, node, directoryRequired };
     }
 
     // --- reads and writes ---
 
     /**
-     * Copies `file`'s bytes from `offset` into the buffers, stopping at the end of the file.
-     * @param {File} file
+     * Copies `source`'s bytes from `offset` into the buffers, stopping at the end of `source`.
+     * @param {Uint8Array} source
      * @param {number} offset
      * @param {Array<Iovec>} vectors
      * @returns {number} the number of bytes copied.
      */
-    readInto(file, offset, vectors) {
+    readInto(source, offset, vectors) {
         const bytes = this.bytes;
         let read = 0;
         for (const { buf, bufLen } of vectors) {
-            const chunk = file.data.subarray(offset + read, offset + read + bufLen);
+            const chunk = source.subarray(offset + read, offset + read + bufLen);
             bytes.set(chunk, buf);
             read += chunk.length;
             if (chunk.length < bufLen) break;
         }
         return read;
+    }
+
+    /**
+     * Copies the buffers into `target` from `offset`. `target` has room for all of them.
+     * @param {Uint8Array} target
+     * @param {number} offset
+     * @param {Array<Iovec>} vectors
+     * @returns {number} the number of bytes written.
+     */
+    writeFrom(target, offset, vectors) {
+        const total = vectorsLength(vectors);
+        assert(offset + total <= target.length);
+
+        const bytes = this.bytes;
+        let at = offset;
+        for (const { buf, bufLen } of vectors) {
+            target.set(bytes.subarray(buf, buf + bufLen), at);
+            at += bufLen;
+        }
+        return total;
     }
 
     /**
@@ -841,23 +950,18 @@ export class Wasi {
      * @param {Array<Iovec>} vectors
      * @returns {number} the number of bytes written.
      */
-    writeFrom(file, offset, vectors) {
+    writeFile(file, offset, vectors) {
         const total = vectorsLength(vectors);
         assert(offset + total <= FILE_SIZE_MAX);
 
         if (offset + total > file.data.length) this.resize(file, offset + total);
-        const bytes = this.bytes;
-        let at = offset;
-        for (const { buf, bufLen } of vectors) {
-            file.data.set(bytes.subarray(buf, buf + bufLen), at);
-            at += bufLen;
-        }
-        if (total > 0) this.touch(file);
-        return total;
+        const written = this.writeFrom(file.data, offset, vectors);
+        if (written > 0) this.touch(file);
+        return written;
     }
 
     /**
-     * Passes each nonempty buffer to `device`'s sink, as a copy the sink may keep.
+     * Passes each nonempty buffer to `device`'s sink, as a copy the sink owns.
      * @param {CharacterDevice} device
      * @param {Array<Iovec>} vectors
      * @returns {number} the number of bytes written.
@@ -1013,9 +1117,10 @@ export class Wasi {
     }
 
     /**
-     * Reports the subscriptions that are ready: every descriptor read or write at once, since
-     * the files live in memory, and a clock once its timeout passes. When only clocks are
-     * subscribed, blocks until the earliest one fires (see `block`).
+     * Reports the subscriptions that are ready: a read or write of a file or a socket at once,
+     * since their bytes live in memory, a listener's read once a connection waits, and a clock
+     * once its timeout passes. When none is ready, blocks until the earliest clock fires or a
+     * connection arrives (see `block` and `ListenerHost.waitPending`).
      * @param {number} subscriptions - the address of the `subscription` array.
      * @param {number} events - the address the `event`s are written to.
      * @param {number} nsubscriptions
@@ -1037,6 +1142,8 @@ export class Wasi {
         const ready = [];
         /** @type {Array<{ userdata: bigint, deadline: bigint }>} */
         const clocks = [];
+        /** @type {Array<{ userdata: bigint, port: number }>} */
+        const listeners = [];
         for (let index = 0; index < count; index += 1) {
             const subscription = subscriptionsAddress + index * SUBSCRIPTION_SIZE;
             const userdata = view.getBigUint64(subscription, true);
@@ -1057,15 +1164,37 @@ export class Wasi {
                 }
                 case EVENTTYPE.FD_READ:
                 case EVENTTYPE.FD_WRITE: {
-                    const descriptor = this.descriptors.get(view.getInt32(subscription + 16, true));
-                    if (descriptor === undefined) {
-                        ready.push({ userdata, error: ERRNO.BADF, type, nbytes: 0n });
+                    const access = type === EVENTTYPE.FD_READ ? RIGHTS.FD_READ : RIGHTS.FD_WRITE;
+                    const fd = view.getInt32(subscription + 16, true);
+                    const descriptor = this.descriptorAt(fd, access | RIGHTS.POLL_FD_READWRITE);
+                    if (typeof descriptor === "number") {
+                        ready.push({ userdata, error: descriptor, type, nbytes: 0n });
                         break;
                     }
                     const { node, offset } = descriptor;
-                    const size = node.type === "file" ? node.data.length : 0;
-                    const unread = BigInt(Math.max(size - offset, 0));
-                    const nbytes = type === EVENTTYPE.FD_READ ? unread : 0n;
+                    // ? A listening socket is readable once a connection waits, so `sock_accept`
+                    // returns at once; until then the wait below takes it. A socket that isn't
+                    // listening is ready at once, as `sock_accept` fails on it at once.
+                    if (node.type === "listener" && type === EVENTTYPE.FD_READ) {
+                        const port = node.port;
+                        if (!node.listening || port === null) {
+                            ready.push({ userdata, error: ERRNO.SUCCESS, type, nbytes: 0n });
+                            break;
+                        }
+                        assert(this.listenerHost !== null);
+                        if (this.listenerHost.pending(port)) {
+                            ready.push({ userdata, error: ERRNO.SUCCESS, type, nbytes: 0n });
+                        } else {
+                            listeners.push({ userdata, port });
+                        }
+                        break;
+                    }
+                    // ? A socket holds its connection's whole request, so reading it returns at
+                    // once: the bytes left, or end of file.
+                    let unread = 0;
+                    if (node.type === "file") unread = Math.max(node.data.length - offset, 0);
+                    if (node.type === "socket") unread = node.request.length - node.received;
+                    const nbytes = type === EVENTTYPE.FD_READ ? BigInt(unread) : 0n;
                     ready.push({ userdata, error: ERRNO.SUCCESS, type, nbytes });
                     break;
                 }
@@ -1075,11 +1204,37 @@ export class Wasi {
         }
 
         if (ready.length === 0) {
-            // ? Only clocks are subscribed, and `count` is above zero, so there is one to wait for.
-            assert(clocks.length > 0);
-            let earliest = clocks[0].deadline;
-            for (const { deadline } of clocks) if (deadline < earliest) earliest = deadline;
-            block(earliest);
+            // ? Only clocks and listeners waiting for a connection are subscribed, and `count` is
+            // above zero, so there is one to wait for.
+            assert(clocks.length + listeners.length > 0);
+            /** @type {bigint | null} */
+            let earliest = null;
+            for (const { deadline } of clocks) {
+                if (earliest === null || deadline < earliest) earliest = deadline;
+            }
+            if (listeners.length === 0) {
+                assert(earliest !== null);
+                block(earliest);
+            } else {
+                const host = this.listenerHost;
+                assert(host !== null);
+                // ? A connection sent to a port none of these listeners is bound to also ends the
+                // wait, so it repeats until one of them has a connection or the earliest clock
+                // fires.
+                for (;;) {
+                    const timeout = earliest === null
+                        ? Infinity
+                        : Number(earliest - monotonicNow()) / 1e6;
+                    if (timeout <= 0) break;
+                    host.waitPending(timeout);
+                    for (const { userdata, port } of listeners) {
+                        if (!host.pending(port)) continue;
+                        const type = EVENTTYPE.FD_READ;
+                        ready.push({ userdata, error: ERRNO.SUCCESS, type, nbytes: 0n });
+                    }
+                    if (ready.length > 0) break;
+                }
+            }
         }
 
         const now = monotonicNow();
@@ -1102,12 +1257,12 @@ export class Wasi {
     }
 
     /**
-     * Ends the program by throwing, which unwinds the guest back to the host.
+     * Ends the program by throwing a `ProcExit`, which unwinds the guest back to the host.
      * @param {number} rval - the exit code.
      * @returns {never}
      */
     proc_exit(rval) {
-        throw new Error(`proc_exit(${rval >>> 0})`);
+        throw new ProcExit(rval >>> 0);
     }
 
     /** @param {number} _sig */
@@ -1124,10 +1279,11 @@ export class Wasi {
      * @param {number} advice
      */
     fd_advise(fd, _offset, _len, advice) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_ADVISE);
+        if (typeof descriptor === "number") return descriptor;
         if (advice > ADVICE_MAX) return ERRNO.INVAL;
-        if (descriptor.node.type !== "file" && descriptor.node.type !== "dir") return ERRNO.SPIPE;
+        const { type } = descriptor.node;
+        if (type !== "file" && type !== "directory") return ERRNO.SPIPE;
         return ERRNO.SUCCESS;
     }
 
@@ -1138,8 +1294,8 @@ export class Wasi {
      * @param {bigint} len
      */
     fd_allocate(fd, offset, len) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_ALLOCATE);
+        if (typeof descriptor === "number") return descriptor;
         if (descriptor.node.type !== "file") return ERRNO.NODEV;
 
         const end = BigInt.asUintN(64, offset) + BigInt.asUintN(64, len);
@@ -1160,12 +1316,14 @@ export class Wasi {
 
         this.descriptors.delete(fd);
         if (descriptor.node.type === "socket") this.closeSocket(descriptor.node);
+        if (descriptor.node.type === "listener") this.closeListener(descriptor.node);
         return ERRNO.SUCCESS;
     }
 
     /** @param {number} fd */
     fd_datasync(fd) {
-        if (!this.descriptors.has(fd)) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_DATASYNC);
+        if (typeof descriptor === "number") return descriptor;
         return ERRNO.SUCCESS;
     }
 
@@ -1192,8 +1350,8 @@ export class Wasi {
      * @param {number} flags
      */
     fd_fdstat_set_flags(fd, flags) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_FDSTAT_SET_FLAGS);
+        if (typeof descriptor === "number") return descriptor;
         if ((flags & ~FDFLAGS.ALL) !== 0) return ERRNO.INVAL;
 
         descriptor.fdflags = flags;
@@ -1226,8 +1384,8 @@ export class Wasi {
      */
     fd_filestat_get(fd, buf) {
         const address = buf >>> 0;
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_FILESTAT_GET);
+        if (typeof descriptor === "number") return descriptor;
         if (!this.memoryContains(address, FILESTAT_SIZE)) return ERRNO.FAULT;
 
         this.writeFilestat(address, descriptor.node);
@@ -1239,8 +1397,8 @@ export class Wasi {
      * @param {bigint} size
      */
     fd_filestat_set_size(fd, size) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_FILESTAT_SET_SIZE);
+        if (typeof descriptor === "number") return descriptor;
         if (descriptor.node.type !== "file") return ERRNO.INVAL;
 
         const sizeNew = BigInt.asUintN(64, size);
@@ -1258,8 +1416,8 @@ export class Wasi {
      * @param {number} fstflags
      */
     fd_filestat_set_times(fd, stAtim, stMtim, fstflags) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_FILESTAT_SET_TIMES);
+        if (typeof descriptor === "number") return descriptor;
         return this.setTimes(descriptor.node, stAtim, stMtim, fstflags);
     }
 
@@ -1271,9 +1429,9 @@ export class Wasi {
      * @param {number} nread
      */
     fd_pread(fd, iovs, iovsLen, offset, nread) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
-        if (descriptor.node.type === "dir") return ERRNO.ISDIR;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_READ | RIGHTS.FD_SEEK);
+        if (typeof descriptor === "number") return descriptor;
+        if (descriptor.node.type === "directory") return ERRNO.ISDIR;
         if (descriptor.node.type !== "file") return ERRNO.SPIPE;
         if (!this.memoryContains(nread >>> 0, 4)) return ERRNO.FAULT;
 
@@ -1283,7 +1441,7 @@ export class Wasi {
         // ? A file holds at most `FILE_SIZE_MAX` bytes, so a read from there or past it is empty.
         const start = BigInt.asUintN(64, offset);
         const startClamped = Number(start < BigInt(FILE_SIZE_MAX) ? start : BigInt(FILE_SIZE_MAX));
-        const read = this.readInto(descriptor.node, startClamped, vectors);
+        const read = this.readInto(descriptor.node.data, startClamped, vectors);
         this.view.setUint32(nread >>> 0, read, true);
         return ERRNO.SUCCESS;
     }
@@ -1330,9 +1488,9 @@ export class Wasi {
      * @param {number} nwritten
      */
     fd_pwrite(fd, iovs, iovsLen, offset, nwritten) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
-        if (descriptor.node.type === "dir") return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_WRITE | RIGHTS.FD_SEEK);
+        if (typeof descriptor === "number") return descriptor;
+        if (descriptor.node.type === "directory") return ERRNO.BADF;
         if (descriptor.node.type !== "file") return ERRNO.SPIPE;
         if (!this.memoryContains(nwritten >>> 0, 4)) return ERRNO.FAULT;
 
@@ -1342,7 +1500,7 @@ export class Wasi {
         const start = BigInt.asUintN(64, offset);
         if (start + BigInt(vectorsLength(vectors)) > BigInt(FILE_SIZE_MAX)) return ERRNO.FBIG;
 
-        const written = this.writeFrom(descriptor.node, Number(start), vectors);
+        const written = this.writeFile(descriptor.node, Number(start), vectors);
         this.view.setUint32(nwritten >>> 0, written, true);
         return ERRNO.SUCCESS;
     }
@@ -1354,8 +1512,8 @@ export class Wasi {
      * @param {number} nread
      */
     fd_read(fd, iovs, iovsLen, nread) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_READ);
+        if (typeof descriptor === "number") return descriptor;
         if (!this.memoryContains(nread >>> 0, 4)) return ERRNO.FAULT;
 
         const vectors = this.iovecs(iovs >>> 0, iovsLen >>> 0);
@@ -1363,7 +1521,7 @@ export class Wasi {
 
         const { node } = descriptor;
         switch (node.type) {
-            case "dir":
+            case "directory":
                 return ERRNO.ISDIR;
             case "listener":
                 return ERRNO.NOTCONN;
@@ -1374,7 +1532,7 @@ export class Wasi {
                 this.view.setUint32(nread >>> 0, this.readSocket(node, vectors, true), true);
                 return ERRNO.SUCCESS;
             case "file": {
-                const read = this.readInto(node, descriptor.offset, vectors);
+                const read = this.readInto(node.data, descriptor.offset, vectors);
                 descriptor.offset += read;
                 this.view.setUint32(nread >>> 0, read, true);
                 return ERRNO.SUCCESS;
@@ -1395,9 +1553,9 @@ export class Wasi {
     fd_readdir(fd, buf, bufLen, cookie, bufused) {
         const address = buf >>> 0;
         const length = bufLen >>> 0;
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
-        if (descriptor.node.type !== "dir") return ERRNO.NOTDIR;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_READDIR);
+        if (typeof descriptor === "number") return descriptor;
+        if (descriptor.node.type !== "directory") return ERRNO.NOTDIR;
         if (!this.memoryContains(address, length)) return ERRNO.FAULT;
         if (!this.memoryContains(bufused >>> 0, 4)) return ERRNO.FAULT;
 
@@ -1438,6 +1596,9 @@ export class Wasi {
         if (descriptor === undefined || !this.descriptors.has(to)) return ERRNO.BADF;
         if (from === to) return ERRNO.SUCCESS;
 
+        // ? The descriptor `to` names is closed first, as `dup2` closes it.
+        const replaced = this.fd_close(to);
+        assert(replaced === ERRNO.SUCCESS);
         this.descriptors.set(to, descriptor);
         this.descriptors.delete(from);
         return ERRNO.SUCCESS;
@@ -1450,9 +1611,12 @@ export class Wasi {
      * @param {number} newoffset
      */
     fd_seek(fd, offset, whence, newoffset) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
-        if (descriptor.node.type === "dir") return ERRNO.BADF;
+        // ? A seek that leaves the offset where it is only tells it.
+        const telling = whence === WHENCE.CUR && BigInt.asIntN(64, offset) === 0n;
+        const rights = telling ? RIGHTS.FD_TELL : RIGHTS.FD_SEEK | RIGHTS.FD_TELL;
+        const descriptor = this.descriptorAt(fd, rights);
+        if (typeof descriptor === "number") return descriptor;
+        if (descriptor.node.type === "directory") return ERRNO.BADF;
         if (descriptor.node.type !== "file") return ERRNO.SPIPE;
         if (!this.memoryContains(newoffset >>> 0, 8)) return ERRNO.FAULT;
 
@@ -1480,7 +1644,8 @@ export class Wasi {
 
     /** @param {number} fd */
     fd_sync(fd) {
-        if (!this.descriptors.has(fd)) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_SYNC);
+        if (typeof descriptor === "number") return descriptor;
         return ERRNO.SUCCESS;
     }
 
@@ -1489,9 +1654,10 @@ export class Wasi {
      * @param {number} offset
      */
     fd_tell(fd, offset) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
-        if (descriptor.node.type !== "file" && descriptor.node.type !== "dir") return ERRNO.SPIPE;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_TELL);
+        if (typeof descriptor === "number") return descriptor;
+        const { type } = descriptor.node;
+        if (type !== "file" && type !== "directory") return ERRNO.SPIPE;
         if (!this.memoryContains(offset >>> 0, 8)) return ERRNO.FAULT;
 
         this.view.setBigUint64(offset >>> 0, BigInt(descriptor.offset), true);
@@ -1507,8 +1673,8 @@ export class Wasi {
      * @param {number} nwritten
      */
     fd_write(fd, iovs, iovsLen, nwritten) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
+        const descriptor = this.descriptorAt(fd, RIGHTS.FD_WRITE);
+        if (typeof descriptor === "number") return descriptor;
         if (!this.memoryContains(nwritten >>> 0, 4)) return ERRNO.FAULT;
 
         const vectors = this.iovecs(iovs >>> 0, iovsLen >>> 0);
@@ -1516,7 +1682,7 @@ export class Wasi {
 
         const { node } = descriptor;
         switch (node.type) {
-            case "dir":
+            case "directory":
                 return ERRNO.BADF;
             case "listener":
                 return ERRNO.NOTCONN;
@@ -1533,7 +1699,7 @@ export class Wasi {
                 const start = append ? node.data.length : descriptor.offset;
                 if (start + vectorsLength(vectors) > FILE_SIZE_MAX) return ERRNO.FBIG;
 
-                const written = this.writeFrom(node, start, vectors);
+                const written = this.writeFile(node, start, vectors);
                 descriptor.offset = start + written;
                 this.view.setUint32(nwritten >>> 0, written, true);
                 return ERRNO.SUCCESS;
@@ -1549,7 +1715,8 @@ export class Wasi {
      * @param {number} pathLen
      */
     path_create_directory(fd, path, pathLen) {
-        const resolved = this.resolve(fd, path >>> 0, pathLen >>> 0);
+        const rights = RIGHTS.PATH_CREATE_DIRECTORY;
+        const resolved = this.resolve(fd, rights, path >>> 0, pathLen >>> 0);
         if (typeof resolved === "number") return resolved;
         if (resolved.node !== null) return ERRNO.EXIST;
         assert(resolved.parent !== null);
@@ -1567,7 +1734,7 @@ export class Wasi {
      */
     path_filestat_get(fd, flags, path, pathLen, buf) {
         if ((flags & ~LOOKUPFLAGS.ALL) !== 0) return ERRNO.INVAL;
-        const resolved = this.resolve(fd, path >>> 0, pathLen >>> 0);
+        const resolved = this.resolve(fd, RIGHTS.PATH_FILESTAT_GET, path >>> 0, pathLen >>> 0);
         if (typeof resolved === "number") return resolved;
         if (resolved.node === null) return ERRNO.NOENT;
         if (!this.memoryContains(buf >>> 0, FILESTAT_SIZE)) return ERRNO.FAULT;
@@ -1587,7 +1754,8 @@ export class Wasi {
      */
     path_filestat_set_times(fd, flags, path, pathLen, stAtim, stMtim, fstflags) {
         if ((flags & ~LOOKUPFLAGS.ALL) !== 0) return ERRNO.INVAL;
-        const resolved = this.resolve(fd, path >>> 0, pathLen >>> 0);
+        const rights = RIGHTS.PATH_FILESTAT_SET_TIMES;
+        const resolved = this.resolve(fd, rights, path >>> 0, pathLen >>> 0);
         if (typeof resolved === "number") return resolved;
         if (resolved.node === null) return ERRNO.NOENT;
 
@@ -1606,12 +1774,12 @@ export class Wasi {
      */
     path_link(oldFd, oldFlags, oldPath, oldPathLen, newFd, newPath, newPathLen) {
         if ((oldFlags & ~LOOKUPFLAGS.ALL) !== 0) return ERRNO.INVAL;
-        const from = this.resolve(oldFd, oldPath >>> 0, oldPathLen >>> 0);
+        const from = this.resolve(oldFd, RIGHTS.PATH_LINK_SOURCE, oldPath >>> 0, oldPathLen >>> 0);
         if (typeof from === "number") return from;
-        const to = this.resolve(newFd, newPath >>> 0, newPathLen >>> 0);
+        const to = this.resolve(newFd, RIGHTS.PATH_LINK_TARGET, newPath >>> 0, newPathLen >>> 0);
         if (typeof to === "number") return to;
         if (from.node === null) return ERRNO.NOENT;
-        if (from.node.type === "dir") return ERRNO.PERM;
+        if (from.node.type === "directory") return ERRNO.PERM;
         if (to.node !== null) return ERRNO.EXIST;
         assert(to.parent !== null);
 
@@ -1620,16 +1788,17 @@ export class Wasi {
     }
 
     /**
-     * Opens the node at `path`, creating a file there when `oflags` asks. The descriptor gets
-     * every right: the standard library asks for fewer rights than it later checks for (see
-     * https://github.com/ziglang/zig/issues/18882), so the rights asked for are ignored.
+     * Opens the node at `path`, creating a file there when `oflags` asks. The rights asked for
+     * must be among the directory's inheriting rights, and the descriptor gets all of those: the
+     * standard library asks for fewer rights than it later checks for (see
+     * https://github.com/ziglang/zig/issues/18882).
      * @param {number} fd
      * @param {number} dirflags
      * @param {number} path
      * @param {number} pathLen
      * @param {number} oflags
-     * @param {bigint} _fsRightsBase
-     * @param {bigint} _fsRightsInheriting
+     * @param {bigint} fsRightsBase
+     * @param {bigint} fsRightsInheriting
      * @param {number} fdflags
      * @param {number} opened - the address the new descriptor is written to.
      */
@@ -1639,8 +1808,8 @@ export class Wasi {
         path,
         pathLen,
         oflags,
-        _fsRightsBase,
-        _fsRightsInheriting,
+        fsRightsBase,
+        fsRightsInheriting,
         fdflags,
         opened,
     ) {
@@ -1651,8 +1820,15 @@ export class Wasi {
         const directory = (oflags & OFLAGS.DIRECTORY) !== 0;
         if (create && directory) return ERRNO.INVAL;
 
-        const resolved = this.resolve(fd, path >>> 0, pathLen >>> 0);
+        let rights = RIGHTS.PATH_OPEN;
+        if (create) rights |= RIGHTS.PATH_CREATE_FILE;
+        if ((oflags & OFLAGS.TRUNC) !== 0) rights |= RIGHTS.PATH_FILESTAT_SET_SIZE;
+        const resolved = this.resolve(fd, rights, path >>> 0, pathLen >>> 0);
         if (typeof resolved === "number") return resolved;
+        const parent = this.descriptors.get(fd);
+        assert(parent !== undefined);
+        const asked = BigInt.asUintN(64, fsRightsBase) | BigInt.asUintN(64, fsRightsInheriting);
+        if ((asked & ~parent.rightsInheriting) !== 0n) return ERRNO.NOTCAPABLE;
         if (!this.memoryContains(opened >>> 0, 4)) return ERRNO.FAULT;
 
         let { node } = resolved;
@@ -1664,9 +1840,9 @@ export class Wasi {
             this.link(resolved.parent, resolved.name, node);
         } else {
             if (create && (oflags & OFLAGS.EXCL) !== 0) return ERRNO.EXIST;
-            if (directory && node.type !== "dir") return ERRNO.NOTDIR;
+            if (directory && node.type !== "directory") return ERRNO.NOTDIR;
             if ((oflags & OFLAGS.TRUNC) !== 0) {
-                if (node.type === "dir") return ERRNO.ISDIR;
+                if (node.type === "directory") return ERRNO.ISDIR;
                 if (node.type === "file") {
                     this.resize(node, 0);
                     this.touch(node);
@@ -1676,10 +1852,7 @@ export class Wasi {
 
         const descriptorNew = this.descriptorFree();
         if (descriptorNew === null) return ERRNO.MFILE;
-        this.open(descriptorNew, node, null);
-        const descriptor = this.descriptors.get(descriptorNew);
-        assert(descriptor !== undefined);
-        descriptor.fdflags = fdflags;
+        this.open(descriptorNew, node, fdflags, null, parent.rightsInheriting);
 
         this.view.setUint32(opened >>> 0, descriptorNew, true);
         return ERRNO.SUCCESS;
@@ -1696,7 +1869,7 @@ export class Wasi {
      * @param {number} _bufused
      */
     path_readlink(fd, path, pathLen, _buf, _bufLen, _bufused) {
-        const resolved = this.resolve(fd, path >>> 0, pathLen >>> 0);
+        const resolved = this.resolve(fd, RIGHTS.PATH_READLINK, path >>> 0, pathLen >>> 0);
         if (typeof resolved === "number") return resolved;
         if (resolved.node === null) return ERRNO.NOENT;
         return ERRNO.INVAL;
@@ -1708,10 +1881,11 @@ export class Wasi {
      * @param {number} pathLen
      */
     path_remove_directory(fd, path, pathLen) {
-        const resolved = this.resolve(fd, path >>> 0, pathLen >>> 0);
+        const rights = RIGHTS.PATH_REMOVE_DIRECTORY;
+        const resolved = this.resolve(fd, rights, path >>> 0, pathLen >>> 0);
         if (typeof resolved === "number") return resolved;
         if (resolved.node === null) return ERRNO.NOENT;
-        if (resolved.node.type !== "dir") return ERRNO.NOTDIR;
+        if (resolved.node.type !== "directory") return ERRNO.NOTDIR;
         if (resolved.parent === null) return ERRNO.INVAL;
         if (resolved.node.children.size > 0) return ERRNO.NOTEMPTY;
 
@@ -1730,22 +1904,24 @@ export class Wasi {
      * @param {number} newPathLen
      */
     path_rename(oldFd, oldPath, oldPathLen, newFd, newPath, newPathLen) {
-        const from = this.resolve(oldFd, oldPath >>> 0, oldPathLen >>> 0);
+        const source = RIGHTS.PATH_RENAME_SOURCE;
+        const target = RIGHTS.PATH_RENAME_TARGET;
+        const from = this.resolve(oldFd, source, oldPath >>> 0, oldPathLen >>> 0);
         if (typeof from === "number") return from;
-        const to = this.resolve(newFd, newPath >>> 0, newPathLen >>> 0);
+        const to = this.resolve(newFd, target, newPath >>> 0, newPathLen >>> 0);
         if (typeof to === "number") return to;
         if (from.node === null) return ERRNO.NOENT;
         if (from.parent === null || to.parent === null) return ERRNO.INVAL;
         if (from.node === to.node) return ERRNO.SUCCESS;
 
-        if (from.node.type === "dir") {
-            if (to.node !== null && to.node.type !== "dir") return ERRNO.NOTDIR;
-            if (to.node !== null && to.node.type === "dir" && to.node.children.size > 0) {
+        if (from.node.type === "directory") {
+            if (to.node !== null && to.node.type !== "directory") return ERRNO.NOTDIR;
+            if (to.node !== null && to.node.type === "directory" && to.node.children.size > 0) {
                 return ERRNO.NOTEMPTY;
             }
             if (this.subtreeContains(from.node, to.parent)) return ERRNO.INVAL;
         } else {
-            if (to.node !== null && to.node.type === "dir") return ERRNO.ISDIR;
+            if (to.node !== null && to.node.type === "directory") return ERRNO.ISDIR;
             if (to.directoryRequired) return ERRNO.NOTDIR;
         }
 
@@ -1761,11 +1937,13 @@ export class Wasi {
      * directories.
      * @param {number} _oldPath
      * @param {number} _oldPathLen
-     * @param {number} _fd
+     * @param {number} fd
      * @param {number} _newPath
      * @param {number} _newPathLen
      */
-    path_symlink(_oldPath, _oldPathLen, _fd, _newPath, _newPathLen) {
+    path_symlink(_oldPath, _oldPathLen, fd, _newPath, _newPathLen) {
+        const descriptor = this.descriptorAt(fd, RIGHTS.PATH_SYMLINK);
+        if (typeof descriptor === "number") return descriptor;
         return ERRNO.PERM;
     }
 
@@ -1775,26 +1953,27 @@ export class Wasi {
      * @param {number} pathLen
      */
     path_unlink_file(fd, path, pathLen) {
-        const resolved = this.resolve(fd, path >>> 0, pathLen >>> 0);
+        const resolved = this.resolve(fd, RIGHTS.PATH_UNLINK_FILE, path >>> 0, pathLen >>> 0);
         if (typeof resolved === "number") return resolved;
         if (resolved.node === null) return ERRNO.NOENT;
-        if (resolved.node.type === "dir") return ERRNO.ISDIR;
+        if (resolved.node.type === "directory") return ERRNO.ISDIR;
         assert(resolved.parent !== null);
 
         this.unlink(resolved.parent, resolved.name);
         return ERRNO.SUCCESS;
     }
 
-    // --- the interface: sockets, of which there are none ---
+    // --- the interface: sockets ---
 
     /**
      * @param {number} fd
+     * @param {bigint} rights - the rights the call needs.
      * @returns {Socket | number} the accepted socket open on `fd`, or the error number for a
-     *   descriptor that isn't one.
+     *   descriptor that isn't one or lacks one of `rights`.
      */
-    acceptedSocket(fd) {
-        const descriptor = this.descriptors.get(fd);
-        if (descriptor === undefined) return ERRNO.BADF;
+    acceptedSocket(fd, rights) {
+        const descriptor = this.descriptorAt(fd, rights);
+        if (typeof descriptor === "number") return descriptor;
         if (descriptor.node.type === "listener") return ERRNO.NOTCONN;
         if (descriptor.node.type !== "socket") return ERRNO.NOTSOCK;
         return descriptor.node;
@@ -1809,35 +1988,21 @@ export class Wasi {
      * @returns {number} the number of bytes copied.
      */
     readSocket(socket, vectors, consume) {
-        const bytes = this.bytes;
-        let read = 0;
-        for (const { buf, bufLen } of vectors) {
-            const start = socket.received + read;
-            const chunk = socket.request.subarray(start, start + bufLen);
-            bytes.set(chunk, buf);
-            read += chunk.length;
-            if (chunk.length < bufLen) break;
-        }
+        const read = this.readInto(socket.request, socket.received, vectors);
         if (consume) socket.received += read;
         return read;
     }
 
     /**
-     * Sends the buffers to the host, as one copy it may keep or transfer.
+     * Sends the buffers to the host, as one copy it owns and may transfer.
      * @param {Socket} socket
      * @param {Array<Iovec>} vectors
      * @returns {number} the number of bytes sent.
      */
     writeSocket(socket, vectors) {
         assert(!socket.closed);
-        const length = vectorsLength(vectors);
-        const chunk = new Uint8Array(length);
-        const bytes = this.bytes;
-        let at = 0;
-        for (const { buf, bufLen } of vectors) {
-            chunk.set(bytes.subarray(buf, buf + bufLen), at);
-            at += bufLen;
-        }
+        const chunk = new Uint8Array(vectorsLength(vectors));
+        const length = this.writeFrom(chunk, 0, vectors);
         // ? The length was taken first: a host that transfers the chunk detaches its buffer.
         if (length > 0) socket.host.send(socket.id, chunk);
         return length;
@@ -1854,23 +2019,174 @@ export class Wasi {
     }
 
     /**
-     * Waits for the next connection on the listening socket and opens it on a new descriptor.
-     * The host blocks until one arrives (see `ListenerHost`).
+     * Frees the listener's port and refuses the connections still queued on it.
+     * @param {Listener} listener
+     */
+    closeListener(listener) {
+        if (listener.port === null) return;
+        this.ports.delete(listener.port);
+        if (!listener.listening) return;
+        assert(this.listenerHost !== null);
+        this.listenerHost.stopListening(listener.port);
+    }
+
+    /**
+     * @param {number} fd
+     * @param {bigint} rights - the rights the call needs; WASIX's own calls need none.
+     * @returns {Listener | number} the socket opened with `sock_open` on `fd`, or the error number
+     *   for a descriptor that isn't one or lacks one of `rights`.
+     */
+    listenerAt(fd, rights) {
+        const descriptor = this.descriptorAt(fd, rights);
+        if (typeof descriptor === "number") return descriptor;
+        if (descriptor.node.type !== "listener") return ERRNO.NOTSOCK;
+        return descriptor.node;
+    }
+
+    /** @returns {number | null} the lowest dynamic port no socket is bound to, if one is left. */
+    portFree() {
+        for (let port = PORT_DYNAMIC_MIN; port <= PORT_MAX; port += 1) {
+            if (!this.ports.has(port)) return port;
+        }
+        return null;
+    }
+
+    /**
+     * Opens a TCP socket, which can then be bound and listen.
+     * @param {number} af
+     * @param {number} socktype
+     * @param {number} sockProto
+     * @param {number} roSock - the address the new descriptor is written to.
+     */
+    sock_open(af, socktype, sockProto, roSock) {
+        if (this.listenerHost === null) return ERRNO.NETDOWN;
+        if (af !== ADDRESS_FAMILY.INET4 && af !== ADDRESS_FAMILY.INET6) return ERRNO.AFNOSUPPORT;
+        if (socktype !== SOCK_TYPE.STREAM) return ERRNO.NOTSUP;
+        if (sockProto !== SOCK_PROTO.IP && sockProto !== SOCK_PROTO.TCP) {
+            return ERRNO.PROTONOSUPPORT;
+        }
+        if (!this.memoryContains(roSock >>> 0, 4)) return ERRNO.FAULT;
+        const fd = this.descriptorFree();
+        if (fd === null) return ERRNO.MFILE;
+
+        /** @type {Listener} */
+        const listener = {
+            ...this.createInode(),
+            type: "listener",
+            family: af,
+            address: null,
+            port: null,
+            listening: false,
+        };
+        this.open(fd, listener, 0, null, RIGHTS.ALL);
+        this.view.setUint32(roSock >>> 0, fd, true);
+        return ERRNO.SUCCESS;
+    }
+
+    /**
+     * Binds the socket to a local address: the unspecified address or a loopback one. Port 0
+     * takes the lowest free dynamic port.
+     * @param {number} fd
+     * @param {number} addr - the address of an `addr_port`.
+     */
+    sock_bind(fd, addr) {
+        const listener = this.listenerAt(fd, 0n);
+        if (typeof listener === "number") return listener;
+        if (listener.port !== null) return ERRNO.INVAL;
+        const address = addr >>> 0;
+        if (!this.memoryContains(address, ADDR_PORT_SIZE)) return ERRNO.FAULT;
+
+        const view = this.view;
+        if (view.getUint8(address) !== listener.family) return ERRNO.AFNOSUPPORT;
+        const length = addressLength(listener.family);
+        const bytes = this.bytes.slice(address + 4, address + 4 + length);
+        if (!isLocalAddress(bytes)) return ERRNO.ADDRNOTAVAIL;
+        return this.bindListener(listener, bytes, view.getUint16(address + 2, true));
+    }
+
+    /**
+     * Binds `listener` to `address` and `port`. Port 0 takes the lowest free dynamic port.
+     * @param {Listener} listener
+     * @param {Uint8Array} address
+     * @param {number} port
+     * @returns {number} the error number.
+     */
+    bindListener(listener, address, port) {
+        assert(listener.port === null);
+        assert(address.length === addressLength(listener.family));
+
+        const bound = port === 0 ? this.portFree() : port;
+        if (bound === null || this.ports.has(bound)) return ERRNO.ADDRINUSE;
+
+        this.ports.add(bound);
+        listener.address = address;
+        listener.port = bound;
+        return ERRNO.SUCCESS;
+    }
+
+    /**
+     * Starts queueing the connections sent to the socket's port. A socket that isn't bound yet is
+     * bound to the unspecified address and the lowest free dynamic port, as Linux does.
+     * @param {number} fd
+     * @param {number} backlog - how many connections may wait to be accepted, from 1 to
+     *   `BACKLOG_MAX`.
+     */
+    sock_listen(fd, backlog) {
+        const listener = this.listenerAt(fd, 0n);
+        if (typeof listener === "number") return listener;
+        if (listener.listening) return ERRNO.SUCCESS;
+        if (listener.port === null) {
+            const unspecified = new Uint8Array(addressLength(listener.family));
+            const bound = this.bindListener(listener, unspecified, 0);
+            if (bound !== ERRNO.SUCCESS) return bound;
+        }
+
+        assert(listener.port !== null);
+        assert(this.listenerHost !== null);
+        const queued = Math.min(Math.max(backlog >>> 0, 1), BACKLOG_MAX);
+        this.listenerHost.listen(listener.port, queued);
+        listener.listening = true;
+        return ERRNO.SUCCESS;
+    }
+
+    /**
+     * Writes the address the socket is bound to, or the unspecified address and port 0 before it
+     * is bound.
+     * @param {number} fd
+     * @param {number} retAddr - the address the `addr_port` is written to.
+     */
+    sock_addr_local(fd, retAddr) {
+        const listener = this.listenerAt(fd, 0n);
+        if (typeof listener === "number") return listener;
+        const address = retAddr >>> 0;
+        if (!this.memoryContains(address, ADDR_PORT_SIZE)) return ERRNO.FAULT;
+
+        this.bytes.fill(0, address, address + ADDR_PORT_SIZE);
+        this.view.setUint8(address, listener.family);
+        this.view.setUint16(address + 2, listener.port ?? 0, true);
+        if (listener.address !== null) this.bytes.set(listener.address, address + 4);
+        return ERRNO.SUCCESS;
+    }
+
+    /**
+     * Waits for the next connection sent to the listening socket's port and opens it on a new
+     * descriptor. The host blocks until one arrives (see `ListenerHost`).
      * @param {number} sock
      * @param {number} flags
      * @param {number} resultFd
      */
     sock_accept(sock, flags, resultFd) {
-        const descriptor = this.descriptors.get(sock);
-        if (descriptor === undefined) return ERRNO.BADF;
-        if (descriptor.node.type !== "listener") return ERRNO.NOTSOCK;
+        const listener = this.listenerAt(sock, RIGHTS.SOCK_ACCEPT);
+        if (typeof listener === "number") return listener;
+        if (!listener.listening || listener.port === null) return ERRNO.INVAL;
         if ((flags & ~FDFLAGS.ALL) !== 0) return ERRNO.INVAL;
         if (!this.memoryContains(resultFd >>> 0, 4)) return ERRNO.FAULT;
         const fd = this.descriptorFree();
         if (fd === null) return ERRNO.MFILE;
 
-        const { host } = descriptor.node;
-        const connection = host.accept();
+        const host = this.listenerHost;
+        assert(host !== null);
+        const connection = host.accept(listener.port);
         /** @type {Socket} */
         const socket = {
             ...this.createInode(),
@@ -1881,10 +2197,9 @@ export class Wasi {
             closed: false,
             host,
         };
-        this.open(fd, socket, null);
-        const opened = this.descriptors.get(fd);
-        assert(opened !== undefined);
-        opened.fdflags = flags;
+        const parent = this.descriptors.get(sock);
+        assert(parent !== undefined);
+        this.open(fd, socket, flags, null, parent.rightsInheriting);
         this.view.setUint32(resultFd >>> 0, fd, true);
         return ERRNO.SUCCESS;
     }
@@ -1899,7 +2214,7 @@ export class Wasi {
      * @param {number} roFlags
      */
     sock_recv(sock, riData, riDataLen, riFlags, roDatalen, roFlags) {
-        const socket = this.acceptedSocket(sock);
+        const socket = this.acceptedSocket(sock, RIGHTS.FD_READ);
         if (typeof socket === "number") return socket;
         if ((riFlags & ~RIFLAGS.ALL) !== 0) return ERRNO.INVAL;
         if (!this.memoryContains(roDatalen >>> 0, 4) || !this.memoryContains(roFlags >>> 0, 2)) {
@@ -1923,7 +2238,7 @@ export class Wasi {
      * @param {number} soDatalen
      */
     sock_send(sock, siData, siDataLen, _siFlags, soDatalen) {
-        const socket = this.acceptedSocket(sock);
+        const socket = this.acceptedSocket(sock, RIGHTS.FD_WRITE);
         if (typeof socket === "number") return socket;
         if (socket.closed) return ERRNO.PIPE;
         if (!this.memoryContains(soDatalen >>> 0, 4)) return ERRNO.FAULT;
@@ -1941,7 +2256,7 @@ export class Wasi {
      * @param {number} how
      */
     sock_shutdown(sock, how) {
-        const socket = this.acceptedSocket(sock);
+        const socket = this.acceptedSocket(sock, RIGHTS.SOCK_SHUTDOWN);
         if (typeof socket === "number") return socket;
         if (how === 0 || (how & ~SDFLAGS.ALL) !== 0) return ERRNO.INVAL;
 
@@ -1951,60 +2266,109 @@ export class Wasi {
 
     /** @returns {WebAssembly.ModuleImports} the `wasi_snapshot_preview1` import object. */
     imports() {
-        return {
-            args_get: this.args_get.bind(this),
-            args_sizes_get: this.args_sizes_get.bind(this),
-            environ_get: this.environ_get.bind(this),
-            environ_sizes_get: this.environ_sizes_get.bind(this),
-            clock_res_get: this.clock_res_get.bind(this),
-            clock_time_get: this.clock_time_get.bind(this),
-            fd_advise: this.fd_advise.bind(this),
-            fd_allocate: this.fd_allocate.bind(this),
-            fd_close: this.fd_close.bind(this),
-            fd_datasync: this.fd_datasync.bind(this),
-            fd_fdstat_get: this.fd_fdstat_get.bind(this),
-            fd_fdstat_set_flags: this.fd_fdstat_set_flags.bind(this),
-            fd_fdstat_set_rights: this.fd_fdstat_set_rights.bind(this),
-            fd_filestat_get: this.fd_filestat_get.bind(this),
-            fd_filestat_set_size: this.fd_filestat_set_size.bind(this),
-            fd_filestat_set_times: this.fd_filestat_set_times.bind(this),
-            fd_pread: this.fd_pread.bind(this),
-            fd_prestat_get: this.fd_prestat_get.bind(this),
-            fd_prestat_dir_name: this.fd_prestat_dir_name.bind(this),
-            fd_pwrite: this.fd_pwrite.bind(this),
-            fd_read: this.fd_read.bind(this),
-            fd_readdir: this.fd_readdir.bind(this),
-            fd_renumber: this.fd_renumber.bind(this),
-            fd_seek: this.fd_seek.bind(this),
-            fd_sync: this.fd_sync.bind(this),
-            fd_tell: this.fd_tell.bind(this),
-            fd_write: this.fd_write.bind(this),
-            path_create_directory: this.path_create_directory.bind(this),
-            path_filestat_get: this.path_filestat_get.bind(this),
-            path_filestat_set_times: this.path_filestat_set_times.bind(this),
-            path_link: this.path_link.bind(this),
-            path_open: this.path_open.bind(this),
-            path_readlink: this.path_readlink.bind(this),
-            path_remove_directory: this.path_remove_directory.bind(this),
-            path_rename: this.path_rename.bind(this),
-            path_symlink: this.path_symlink.bind(this),
-            path_unlink_file: this.path_unlink_file.bind(this),
-            poll_oneoff: this.poll_oneoff.bind(this),
-            proc_exit: this.proc_exit.bind(this),
-            proc_raise: this.proc_raise.bind(this),
-            random_get: this.random_get.bind(this),
-            sched_yield: this.sched_yield.bind(this),
-            sock_accept: this.sock_accept.bind(this),
-            sock_recv: this.sock_recv.bind(this),
-            sock_send: this.sock_send.bind(this),
-            sock_shutdown: this.sock_shutdown.bind(this),
-        };
+        return this.importObject(PREVIEW1_FUNCTIONS);
     }
+
+    /** @returns {WebAssembly.ModuleImports} the `wasix_32v1` import object. */
+    wasixImports() {
+        return this.importObject(WASIX_FUNCTIONS);
+    }
+
+    /**
+     * @param {ReadonlyArray<WasiFunction>} names
+     * @returns {WebAssembly.ModuleImports} each of `names` as a function bound to this instance.
+     */
+    importObject(names) {
+        return Object.fromEntries(names.map((name) => [name, this[name].bind(this)]));
+    }
+}
+
+/** The `wasi_snapshot_preview1` functions `Wasi` implements, by their WASI names. */
+const PREVIEW1_FUNCTIONS = /** @type {const} */ ([
+    "args_get",
+    "args_sizes_get",
+    "environ_get",
+    "environ_sizes_get",
+    "clock_res_get",
+    "clock_time_get",
+    "fd_advise",
+    "fd_allocate",
+    "fd_close",
+    "fd_datasync",
+    "fd_fdstat_get",
+    "fd_fdstat_set_flags",
+    "fd_fdstat_set_rights",
+    "fd_filestat_get",
+    "fd_filestat_set_size",
+    "fd_filestat_set_times",
+    "fd_pread",
+    "fd_prestat_get",
+    "fd_prestat_dir_name",
+    "fd_pwrite",
+    "fd_read",
+    "fd_readdir",
+    "fd_renumber",
+    "fd_seek",
+    "fd_sync",
+    "fd_tell",
+    "fd_write",
+    "path_create_directory",
+    "path_filestat_get",
+    "path_filestat_set_times",
+    "path_link",
+    "path_open",
+    "path_readlink",
+    "path_remove_directory",
+    "path_rename",
+    "path_symlink",
+    "path_unlink_file",
+    "poll_oneoff",
+    "proc_exit",
+    "proc_raise",
+    "random_get",
+    "sched_yield",
+    "sock_accept",
+    "sock_recv",
+    "sock_send",
+    "sock_shutdown",
+]);
+
+/** The `wasix_32v1` functions `Wasi` implements, by their WASIX names. */
+const WASIX_FUNCTIONS = /** @type {const} */ ([
+    "sock_open",
+    "sock_bind",
+    "sock_listen",
+    "sock_addr_local",
+]);
+
+/**
+ * A function `Wasi` implements, by its WASI or WASIX name.
+ * @typedef {(typeof PREVIEW1_FUNCTIONS)[number] | (typeof WASIX_FUNCTIONS)[number]} WasiFunction
+ */
+
+/**
+ * Whether a socket can be bound to the address: the unspecified address, or a loopback one
+ * (127.0.0.0/8 or ::1).
+ * @param {Uint8Array} bytes - 4 bytes for IPv4, 16 for IPv6, in network order.
+ * @returns {boolean}
+ */
+function isLocalAddress(bytes) {
+    if (bytes.every((byte) => byte === 0)) return true;
+    if (bytes.length === 4) return bytes[0] === 127;
+    return bytes.subarray(0, 15).every((byte) => byte === 0) && bytes[15] === 1;
+}
+
+/**
+ * @param {number} family - an address family `sock_open` takes.
+ * @returns {number} the length in bytes of an address of `family`.
+ */
+function addressLength(family) {
+    return family === ADDRESS_FAMILY.INET4 ? 4 : 16;
 }
 
 /**
  * @param {Array<Iovec>} vectors
- * @returns {number} the bytes the buffers hold together.
+ * @returns {number} the buffers' total length in bytes.
  */
 function vectorsLength(vectors) {
     let total = 0;
@@ -2020,7 +2384,7 @@ function filetype(node) {
     switch (node.type) {
         case "file":
             return FILETYPE.REGULAR_FILE;
-        case "dir":
+        case "directory":
             return FILETYPE.DIRECTORY;
         case "char":
             return FILETYPE.CHARACTER_DEVICE;

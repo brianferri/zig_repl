@@ -101,7 +101,7 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.doesNotMatch(out, /error:/);
     });
 
-    await test("previews value and type without touching session state", async () => {
+    await test("previews value and type in a session apart from the repl's", async () => {
         const out = await page.evaluate(async () => window.repl.preview("40 * 3 - 1"));
         assert.match(out, /\b119\b/);
         assert.match(out, /comptime_int/);
@@ -112,13 +112,13 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
             const { repl } = window;
             const declared = await repl.evalLine("const shared: u8 = 1;");
             const previewed = await repl.preview("const shared: u8 = 2;\nshared");
-            const kept = await repl.evalLine("shared");
+            const unchanged = await repl.evalLine("shared");
             const previewedAgain = await repl.preview("const shared: u8 = 3;\nshared");
-            return { declared, previewed, kept, previewedAgain };
+            return { declared, previewed, unchanged, previewedAgain };
         });
         assert.equal(result.declared, "");
         assert.match(result.previewed, /[=]> 2\b/);
-        assert.match(result.kept, /\b1\b/);
+        assert.match(result.unchanged, /\b1\b/);
         assert.match(result.previewedAgain, /[=]> 3\b/);
     });
 
@@ -150,7 +150,7 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.deepEqual([zirSub?.lo, zirSub?.hi], [root.lo, root.hi]);
     });
 
-    await test("outlines a bare declaration and its zir directly (no expression wrapper)", async () => {
+    await test("outlines a bare declaration and its zir as written", async () => {
         const out = await page.evaluate(async () => window.repl.outline("const x = 40;"));
         assert.equal(out.ast[0].label, "simple_var_decl");
         assert.ok(zirTagged(out.zir, "int"));
@@ -185,7 +185,8 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
             outlined: await window.repl.outline(text)
         }), source);
         assert.ok(lowered.ok);
-        assert.deepEqual(lowered.functions.map((fn) => fn.name), ["add"]);
+        // ? The trailing expression is a function of its own, as the session runs it.
+        assert.deepEqual(lowered.functions.map((fn) => fn.name), ["add", "__repl_input"]);
         const [add] = lowered.functions;
 
         const addWrap = add.air.find((row) => row.text.includes("add_wrap("));
@@ -201,11 +202,11 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
 
     await test("pointing at an assembly instruction picks its chain in every stage", async () => {
         await page.click("#tab-explorer");
-        const colored = "#out-asm .stage-row[class*=span-color]";
+        const colored = "#out-assembly .stage-row[class*=span-color]";
         await page.waitForSelector(colored, { timeout: 120000 });
         await page.hover(colored);
         const picked = await page.evaluate(() => ({
-            asm: document.querySelectorAll("#out-asm .on").length,
+            assembly: document.querySelectorAll("#out-assembly .on").length,
             mir: document.querySelectorAll("#out-mir .on").length,
             air: document.querySelectorAll("#out-air .on").length,
             zir: document.querySelectorAll("#out-zir .on").length,
@@ -236,7 +237,7 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
     });
 
     await test("an assembly note embeds its manual entry and expands a related note", async () => {
-        const row = page.locator("#out-asm .stage-row", { hasText: "add edi" }).first();
+        const row = page.locator("#out-assembly .stage-row", { hasText: "add edi" }).first();
         await row.hover();
         const note = page.locator("#explain-notes > .note", { hasText: "Add r32 to r/m32." });
         await note.waitFor({ timeout: 30000 });
@@ -273,7 +274,7 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.equal(applied.stored, "zig");
     });
 
-    await test("rejects an over-long paste without trapping the module", async () => {
+    await test("rejects an over-long paste and evaluates the next line", async () => {
         const result = await page.evaluate(async () => {
             const huge = "1".repeat(20000); // past the 16 KiB input buffer
             const rejected = await window.repl.evalLine(huge);
@@ -288,9 +289,17 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         const result = await page.evaluate(async () => {
             const { repl } = window;
             await repl.evalLine("const before: u8 = 1;");
-            const forever = repl.evalLine("blk: { __repl_write_byte(2, 46); while (true) {} break :blk @as(u8, 0); }");
-            await new Promise((resolve) => {
-                setTimeout(resolve, 500);
+            const forever = repl.evalLine("blk: { @import(\"std\").debug.print(\".\", .{}); while (true) {} break :blk @as(u8, 0); }");
+            // ? The page shows its Stop button once the compiler has been busy for a moment, here
+            // on the line that runs forever.
+            const stopButton = document.getElementById("compiler-stop") as HTMLButtonElement;
+            await new Promise<void>((resolve) => {
+                const observer = new MutationObserver(() => {
+                    if (stopButton.hidden) return;
+                    observer.disconnect();
+                    resolve();
+                });
+                observer.observe(stopButton, { attributeFilter: ["hidden"] });
             });
             await repl.stop();
             const stopped = await forever;
@@ -303,68 +312,85 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.match(result.alive, /\b3\b/);
     });
 
-    await test("serves HTTP requests from a running program through the service worker", async () => {
+    await test("serves HTTP requests on the ports a running program listens on", async () => {
+        const errorsBefore = errors.length;
         const result = await page.evaluate(async () => {
             const { fs, run, stopProgram } = window.repl;
+            // ? The program accepts on 8081 first, so the request to 8080 waits on its own port's
+            // backlog meanwhile.
             fs.write("http.zig", [
                 "const std = @import(\"std\");",
                 "",
+                "fn respond(io: std.Io, server: *std.Io.net.Server) !void {",
+                "    const stream = try server.accept(io);",
+                "    defer stream.close(io);",
+                "    var read_buffer: [4096]u8 = undefined;",
+                "    var write_buffer: [4096]u8 = undefined;",
+                "    var reader = stream.reader(io, &read_buffer);",
+                "    var writer = stream.writer(io, &write_buffer);",
+                "    var http: std.http.Server = .init(&reader.interface, &writer.interface);",
+                "    var request = try http.receiveHead();",
+                "    var body: [256]u8 = undefined;",
+                "    const port = server.socket.address.getPort();",
+                "    const text = try std.fmt.bufPrint(&body, \"{d} {s}\\n\", .{ port, request.head.target });",
+                "    try request.respond(text, .{ .keep_alive = false });",
+                "    try stream.shutdown(io, .both);",
+                "}",
+                "",
                 "pub fn main(init: std.process.Init) !void {",
                 "    const io = init.io;",
-                "    var server: std.Io.net.Server = .{",
-                "        .socket = .{ .handle = 6, .address = .{ .ip4 = .unspecified(0) } },",
-                "        .options = {},",
-                "    };",
+                "    const first: std.Io.net.IpAddress = .{ .ip4 = .unspecified(8080) };",
+                "    const second: std.Io.net.IpAddress = .{ .ip4 = .unspecified(8081) };",
+                "    var first_server = try first.listen(io, .{});",
+                "    defer first_server.deinit(io);",
+                "    var second_server = try second.listen(io, .{});",
+                "    defer second_server.deinit(io);",
                 "    while (true) {",
-                "        const stream = try server.accept(io);",
-                "        defer stream.close(io);",
-                "        var read_buffer: [4096]u8 = undefined;",
-                "        var write_buffer: [4096]u8 = undefined;",
-                "        var reader = stream.reader(io, &read_buffer);",
-                "        var writer = stream.writer(io, &write_buffer);",
-                "        var http: std.http.Server = .init(&reader.interface, &writer.interface);",
-                "        var request = try http.receiveHead();",
-                "        var body: [256]u8 = undefined;",
-                "        const text = try std.fmt.bufPrint(&body, \"hello {s}\\n\", .{request.head.target});",
-                "        try request.respond(text, .{ .keep_alive = false });",
-                "        try stream.shutdown(io, .both);",
+                "        try respond(io, &second_server);",
+                "        try respond(io, &first_server);",
                 "    }",
                 "}"
             ].join("\n"));
-            let started!: (value: unknown) => void;
+            let listened!: (value: unknown) => void;
             const ready = new Promise((resolve) => {
-                started = resolve;
+                listened = resolve;
             });
-            let listens = 0;
+            const ports: Array<number> = [];
             const finished = run("http.zig", {
-                onStart() {
-                    started(undefined);
-                },
-                onListen() {
-                    listens += 1;
+                onListen(port) {
+                    ports.push(port);
+                    if (ports.length === 2) listened(undefined);
                 }
             });
-            // ? A program that fails to compile never starts; its run settles with the error.
+            // ? A program that fails to compile or to listen ends; its run settles with why.
             const outcome = await Promise.race([ready.then(() => null), finished]);
-            if (outcome !== null) return { isolated: crossOriginIsolated, code: 0, firstBody: outcome, secondBody: "", status: "", listens };
-            const first = await fetch("./serve/hello?name=zig");
-            const second = await fetch("./serve/again");
+            if (outcome !== null) return { isolated: crossOriginIsolated, codes: [], firstBody: outcome, secondBody: "", status: "", ports };
+            const firstReply = fetch("./:8080/hello?name=zig");
+            const secondReply = fetch("./:8081/again");
+            const [first, second] = await Promise.all([firstReply, secondReply]);
             const firstBody = await first.text();
             const secondBody = await second.text();
+            const unheard = await fetch("./:9/");
+            const malformed = await fetch("./:http/");
             stopProgram();
             const status = await finished;
             fs.remove("http.zig");
-            return { isolated: crossOriginIsolated, code: first.status, firstBody, secondBody, status, listens };
+            const codes = [first.status, second.status, unheard.status, malformed.status];
+            return { isolated: crossOriginIsolated, codes, firstBody, secondBody, status, ports };
         });
+        // ? A browser may log the requests to an unheard and a malformed port as failed loads,
+        // which is what they are meant to be.
+        const logged = errors.splice(errorsBefore);
+        assert.ok(logged.every((text) => (/status of (400|502)/).test(text)), logged.join("\n"));
         assert.ok(result.isolated);
-        assert.equal(result.code, 200);
-        assert.equal(result.listens, 1);
-        assert.equal(result.firstBody, "hello /hello?name=zig\n");
-        assert.equal(result.secondBody, "hello /again\n");
+        assert.deepEqual(result.codes, [200, 200, 502, 400]);
+        assert.deepEqual(result.ports, [8080, 8081]);
+        assert.equal(result.firstBody, "8080 /hello?name=zig\n");
+        assert.equal(result.secondBody, "8081 /again\n");
         assert.match(result.status, /\[stopped\]/);
     });
 
-    await test("stopProgram ends a program that never exits", async () => {
+    await test("stopProgram ends a program that runs forever", async () => {
         const result = await page.evaluate(async () => {
             const { fs, run, stopProgram } = window.repl;
             fs.write("spin.zig", [
@@ -375,17 +401,18 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
             ].join("\n"));
             let streamed = "";
             let listens = 0;
-            // ? Method syntax: the test runner's transform would wrap a named arrow function in a
-            // helper that only exists outside the page.
+            // ? tsx compiles this file with esbuild's `keepNames`, which wraps each function
+            // expression bound to a name in a call to `__name`, a helper defined in this module
+            // and missing in the page; a method isn't wrapped, so the hooks are methods.
+            // @see https://esbuild.github.io/api/#keep-names
             const finished = run("spin.zig", {
-                onStart() {
-                    setTimeout(stopProgram, 1000);
-                },
                 onListen() {
                     listens += 1;
                 },
                 onOutput(text) {
                     streamed += text;
+                    // ? The program spins once it has printed its line.
+                    if (streamed.includes("spinning\n")) stopProgram();
                 }
             });
             const status = await finished;
@@ -480,7 +507,7 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.match(output, /error: type 'u8' cannot represent integer value '300'/);
     });
 
-    await test("writes and reads an empty file without a memory error", async () => {
+    await test("writes and reads back an empty file", async () => {
         const result = await page.evaluate(() => {
             const { fs } = window.repl;
             fs.write("empty.zig", "");
@@ -515,7 +542,7 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.ok(result.betaGone);
     });
 
-    await test("loads without page errors", () => {
+    await test("loads with an empty page error log", () => {
         assert.deepEqual(errors, []);
     });
 });

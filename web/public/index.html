@@ -11,9 +11,9 @@
 <body>
     <nav>
         <span class="brand">zig_repl</span>
-        <button id="tab-repl" class="active" data-view="repl-view">repl</button>
+        <button class="active" data-view="repl-view">repl</button>
         <button id="tab-explorer" data-view="explorer-view">explorer</button>
-        <button id="tab-environment" data-view="environment-view">environment</button>
+        <button data-view="environment-view">environment</button>
         <button id="compiler-stop" class="stop" title="Stop the compiler and start an empty session" hidden>stop</button>
         <select id="theme-select" aria-label="prompt theme"></select>
     </nav>
@@ -59,7 +59,7 @@
                         <div class="pass-head">CodeGen</div>
                         <div class="stage-head"><b>MIR</b><span id="count-mir"></span></div>
                         <div class="pass-head">Lower</div>
-                        <div class="stage-head"><b>Assembly</b><span id="count-asm"></span></div>
+                        <div class="stage-head"><b>Assembly</b><span id="count-assembly"></span></div>
                         <div id="out-ast" class="stage"></div>
                         <div id="ribbons-ast-zir" class="ribbons"></div>
                         <div id="out-zir" class="stage"></div>
@@ -67,8 +67,8 @@
                         <div id="out-air" class="stage"></div>
                         <div id="ribbons-air-mir" class="ribbons"></div>
                         <div id="out-mir" class="stage"></div>
-                        <div id="ribbons-mir-asm" class="ribbons"></div>
-                        <div id="out-asm" class="stage"></div>
+                        <div id="ribbons-mir-assembly" class="ribbons"></div>
+                        <div id="out-assembly" class="stage"></div>
                     </div>
                 </div>
             </div>

@@ -9,3 +9,17 @@ export function element(id, type) {
     if (!(found instanceof type)) throw new Error(`index.html lacks a ${type.name} #${id}`);
     return found;
 }
+
+/**
+ * A sequence of requests in which each new one supersedes those before it, so a reply that
+ * arrives after a newer request started is dropped.
+ * @returns {() => () => boolean} starts a request, returning whether it is still the latest.
+ */
+export function requestSequence() {
+    let latest = 0;
+    return () => {
+        latest += 1;
+        const request = latest;
+        return () => request === latest;
+    };
+}

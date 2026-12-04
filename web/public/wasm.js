@@ -113,9 +113,9 @@ import * as http from "./http.js";
 /**
  * The interpreter, line in / text out. `evalLine` runs against the persistent session;
  * `preview` and `outline` leave it untouched. `feed`/`inputState`/`takeSubmitted` drive the
- * shared line editor from raw key bytes. `run` compiles a file of the environment and runs the
- * program (see `RunHooks`); the returned promise settles when the program ends or `stopProgram`
- * ends it.
+ * shared line editor from raw key bytes, and reject with why the compiler stopped when it does.
+ * `run` compiles a file of the environment and runs the program (see `RunHooks`); the returned
+ * promise settles when the program ends or `stopProgram` ends it.
  * @typedef {object} Binding
  * @property {(line: string) => Promise<string>} evalLine
  * @property {(line: string) => Promise<string>} preview
@@ -126,21 +126,20 @@ import * as http from "./http.js";
  * @property {() => Array<Theme>} themes
  * @property {Fs} fs
  * @property {(path: string, hooks?: RunHooks) => Promise<string>} run
- * @property {(request: HttpRequest) => Promise<HttpResponse>} serve
+ * @property {(httpRequest: HttpRequest, port: number) => Promise<HttpResponse | null>} serve
  * @property {() => void} stopProgram
- * @property {() => boolean} programRunning
  * @property {(source: string) => Promise<Lowering>} lower
  * @property {() => Promise<void>} stop
  */
 
 /**
  * What a caller of `run` hears while the program runs: `onStart` once the program is compiled
- * and starting, `onListen` once it first waits for a connection on its listening socket, and
+ * and starting, `onListen` with the port each time the program starts listening on one, and
  * `onOutput` with what it prints as it prints it. With `onOutput`, the settled promise carries
  * only how the program ended; without it, everything the program printed too.
  * @typedef {object} RunHooks
  * @property {() => void} [onStart]
- * @property {() => void} [onListen]
+ * @property {(port: number) => void} [onListen]
  * @property {(text: string) => void} [onOutput]
  */
 
@@ -148,7 +147,10 @@ import * as http from "./http.js";
 
 /**
  * The environment's files, which `run` compiles and resolves `@import` against. Paths are
- * relative to the environment's root, with `/` between components.
+ * relative to the environment's root, with `/` between components. A change the page's tree
+ * refuses throws why. The compiler's worker applies each change to a copy of its own, and a copy
+ * that refuses one is replaced along with its worker (see `Hooks.onRestart`): the fresh worker
+ * boots with the page's tree.
  * @typedef {object} Fs
  * @property {() => Array<FsEntry>} list
  * @property {(path: string) => string} read
@@ -182,7 +184,12 @@ import * as http from "./http.js";
  */
 
 /** Where the environment's files live in the page's tree. */
-const PROJECT_ROOT = "/project";
+const ENVIRONMENT_ROOT = "/environment";
+
+/** @param {string} path @returns {string} the page's tree path of the environment's `path`. */
+function environmentPath(path) {
+    return `${ENVIRONMENT_ROOT}/${path}`;
+}
 
 /**
  * Whether `path` names a place in the environment: one or more `/`-separated components, none
@@ -190,26 +197,27 @@ const PROJECT_ROOT = "/project";
  * @param {string} path
  * @returns {boolean}
  */
-function projectPathValid(path) {
+function environmentPathValid(path) {
     const names = path.split("/");
     return names.every((name) => name !== "" && name !== "." && name !== "..");
 }
 
 /**
- * The message of a worker's `error` event; a worker whose script failed to load raises a bare
- * event with an empty message.
+ * What a worker's `error` event reports: an uncaught exception arrives as an `ErrorEvent`, and a
+ * script that failed to load as a plain `Event` (see
+ * https://html.spec.whatwg.org/multipage/workers.html#worker-processing-model).
  * @param {Event} event
  * @returns {string}
  */
 function workerError(event) {
-    const message = event instanceof ErrorEvent ? event.message : "";
-    return message === "" ? "its script failed to load" : message;
+    if (!(event instanceof ErrorEvent)) return "its script failed to load";
+    return event.message;
 }
 
 /**
  * What the page hears from the binding: `onClear` runs for `:clear`; `onRestart` runs when the
  * compiler's worker is replaced, with the reason; `onBusy` runs when the compiler starts working
- * on requests and when it has answered them all.
+ * on requests and when it has replied to them all.
  * @typedef {object} Hooks
  * @property {() => void} [onClear]
  * @property {(reason: string) => void} [onRestart]
@@ -227,13 +235,21 @@ export async function loadRepl(hooks = {}) {
     const decoder = new TextDecoder();
 
     const store = new Wasi();
-    store.mkdir(PROJECT_ROOT);
+    store.mkdir(ENVIRONMENT_ROOT);
 
     /** @type {Worker} */
     let worker;
+    /** Whether the worker is booting, when a crash fails the boot in place of a restart. */
+    let booting = false;
     /** @type {Map<number, (reply: Reply) => void>} */
     const pending = new Map();
     let requestNext = 1;
+    /**
+     * Why the compiler is down, once a fresh worker failed to boot. Every request fails with it
+     * until `stop` restarts the worker, so a failed restart isn't repeated on each request.
+     * @type {string | null}
+     */
+    let failure = null;
 
     /**
      * Sends a request to the compiler's worker.
@@ -242,6 +258,7 @@ export async function loadRepl(hooks = {}) {
      * @returns {Promise<Reply>}
      */
     function request(op, args) {
+        if (failure !== null) return Promise.resolve({ ok: false, error: failure });
         const id = requestNext;
         requestNext += 1;
         return new Promise((resolve) => {
@@ -256,12 +273,20 @@ export async function loadRepl(hooks = {}) {
      * @param {number} id
      * @param {Reply} reply
      */
-    function answer(id, reply) {
+    function resolveReply(id, reply) {
         const resolve = pending.get(id);
         if (resolve === undefined) return;
         pending.delete(id);
         if (pending.size === 0) hooks.onBusy?.(false);
         resolve(reply);
+    }
+
+    /**
+     * Fails every request still waiting with `reason`.
+     * @param {string} reason
+     */
+    function failPending(reason) {
+        for (const id of [...pending.keys()]) resolveReply(id, { ok: false, error: reason });
     }
 
     /**
@@ -273,22 +298,23 @@ export async function loadRepl(hooks = {}) {
         const files = [];
         /** @type {Array<string>} */
         const directories = [];
-        for (const entry of store.list(PROJECT_ROOT)) {
+        for (const entry of store.list(ENVIRONMENT_ROOT)) {
             if (entry.kind === "directory") {
                 directories.push(entry.path);
                 continue;
             }
-            const node = store.lookup(`${PROJECT_ROOT}/${entry.path}`);
+            const node = store.lookup(environmentPath(entry.path));
             if (node !== null && node.type === "file") files.push([entry.path, node.data.slice()]);
         }
         return [files, directories];
     }
 
     /**
-     * Starts a compiler worker and boots it with the environment's files.
+     * Starts a compiler worker and boots it with the environment's files. A crash while it boots
+     * fails the boot, since a fresh worker would crash the same way.
      * @returns {Promise<Reply>}
      */
-    function start() {
+    async function start() {
         worker = new Worker(new URL("./workers/compiler.js", import.meta.url), { type: "module" });
         worker.addEventListener("message", (event) => {
             const { data } = event;
@@ -297,25 +323,41 @@ export async function loadRepl(hooks = {}) {
                 return;
             }
             const { id, ok, value, error } = data;
-            answer(id, ok ? { ok: true, value } : { ok: false, error });
+            resolveReply(id, ok ? { ok: true, value } : { ok: false, error });
         });
         worker.addEventListener("error", (event) => {
-            void restart(`the compiler crashed: ${workerError(event)}`);
+            const reason = `the compiler crashed: ${workerError(event)}`;
+            if (!booting) {
+                void restart(reason);
+                return;
+            }
+            worker.terminate();
+            failPending(reason);
         });
         const [files, directories] = snapshot();
-        return request("boot", [module, files, directories]);
+        booting = true;
+        try {
+            return await request("boot", [module, files, directories]);
+        } finally {
+            booting = false;
+        }
     }
 
     /**
-     * Replaces the compiler's worker with a fresh one. Requests still waiting get `reason`.
+     * Replaces the compiler's worker with a fresh one. Requests still waiting get `reason`, and a
+     * fresh worker that fails to boot is reported the same way and leaves the compiler down.
      * @param {string} reason
      */
     async function restart(reason) {
         worker.terminate();
-        for (const id of [...pending.keys()]) answer(id, { ok: false, error: reason });
+        failPending(reason);
         hooks.onRestart?.(reason);
+        failure = null;
         const booted = await start();
-        if (!booted.ok) throw new Error(booted.error);
+        if (booted.ok) return;
+        worker.terminate();
+        failure = `the compiler failed to restart: ${booted.error}`;
+        hooks.onRestart?.(failure);
     }
 
     const booted = await start();
@@ -332,11 +374,31 @@ export async function loadRepl(hooks = {}) {
         const workerAsked = worker;
         const reply = await request(op, args);
         // ? A failure from the worker this request went to means its instance can't be trusted;
-        // a failure handed out by `restart` means that worker is already gone.
-        if (!reply.ok && worker === workerAsked) {
+        // a failure handed out by `restart` means that worker is already gone, and one handed
+        // out while the compiler is down means there is no worker to replace.
+        if (!reply.ok && worker === workerAsked && failure === null) {
             await restart(`the compiler stopped: ${reply.error}`);
         }
         return reply;
+    }
+
+    /**
+     * @param {string} error
+     * @returns {string} why the compiler stopped, and that its session was restarted, unless the
+     *   compiler is down.
+     */
+    function restartedText(error) {
+        if (failure !== null) return `${error}\n`;
+        return `${error}; the session was restarted\n`;
+    }
+
+    /**
+     * @param {Reply} reply - a reply to a request that went through `guarded`.
+     * @returns {unknown} the reply's value; a failed reply throws why the compiler stopped.
+     */
+    function replyValue(reply) {
+        if (!reply.ok) throw new Error(restartedText(reply.error).trimEnd());
+        return reply.value;
     }
 
     /**
@@ -346,48 +408,93 @@ export async function loadRepl(hooks = {}) {
      */
     async function text(op, line) {
         const reply = await guarded(op, [line]);
-        return reply.ok ? String(reply.value) : `${reply.error}; the session was restarted\n`;
+        return reply.ok ? String(reply.value) : restartedText(reply.error);
     }
 
-    /** @type {InputState} */
-    const emptyInput = { buffer: "", cursor: 0 };
+    /**
+     * @param {string} op
+     * @param {Array<unknown>} args
+     * @returns {Promise<InputState>} the shared line editor's state after `op`.
+     */
+    async function inputStateAfter(op, args) {
+        return /** @type {InputState} */ (replyValue(await guarded(op, args)));
+    }
 
-    /** @type {Array<Theme>} */
-    let themeList = [];
+    // ? The themes are fixed when the compiler is built, so a failure to load them is a defect, and
+    // the page fails to start with it.
     const themesReply = await request("themes", []);
-    if (themesReply.ok) {
-        try {
-            themeList = /** @type {Array<Theme>} */ (JSON.parse(String(themesReply.value)));
-        } catch {
-            themeList = [];
-        }
+    if (!themesReply.ok) throw new Error(`the themes failed to load: ${themesReply.error}`);
+    /** @type {Array<Theme>} */
+    let themeList;
+    try {
+        themeList = /** @type {Array<Theme>} */ (JSON.parse(String(themesReply.value)));
+    } catch (error) {
+        throw new Error(`the themes aren't valid JSON: ${String(error)}`);
+    }
+
+    /**
+     * Passes a change the page's tree took on to the compiler's worker, which applies it to its
+     * copy, and replaces the worker when its copy refuses the change.
+     * @param {string} op
+     * @param {Array<unknown>} args
+     */
+    async function passOn(op, args) {
+        const workerAsked = worker;
+        const reply = await request(op, args);
+        // ? A failure handed out by `restart`, or while the compiler is down, leaves the change to
+        // the page's tree, which the next worker boots with.
+        if (worker !== workerAsked || failure !== null) return;
+        if (reply.ok && reply.value === true) return;
+        const reason = reply.ok ? "it refused" : reply.error;
+        await restart(`the compiler's copy of the environment failed to ${op}: ${reason}`);
+    }
+
+    /**
+     * @param {string} path
+     * @returns {Error} why `path` can't be changed.
+     */
+    function pathInvalid(path) {
+        return new Error(`not a path in the environment: ${path}`);
     }
 
     /** @type {Fs} */
     const fs = {
-        list: () => store.list(PROJECT_ROOT),
+        list: () => store.list(ENVIRONMENT_ROOT),
         read(path) {
-            if (!projectPathValid(path)) return "";
-            const node = store.lookup(`${PROJECT_ROOT}/${path}`);
+            if (!environmentPathValid(path)) return "";
+            const node = store.lookup(environmentPath(path));
             return node !== null && node.type === "file" ? decoder.decode(node.data) : "";
         },
         write(path, data) {
-            if (!projectPathValid(path)) return;
+            if (!environmentPathValid(path)) throw pathInvalid(path);
             const bytes = encoder.encode(data);
-            if (store.write(`${PROJECT_ROOT}/${path}`, bytes)) void request("write", [path, bytes]);
+            if (!store.write(environmentPath(path), bytes)) {
+                throw new Error(`can't write ${path}: a folder is there or on the way to it`);
+            }
+            void passOn("write", [path, bytes]);
         },
         mkdir(path) {
-            if (!projectPathValid(path)) return;
-            if (store.mkdir(`${PROJECT_ROOT}/${path}`)) void request("mkdir", [path]);
+            if (!environmentPathValid(path)) throw pathInvalid(path);
+            if (!store.mkdir(environmentPath(path))) {
+                throw new Error(`can't create ${path}: something is there or a file is on the way`);
+            }
+            void passOn("mkdir", [path]);
         },
         remove(path) {
-            if (!projectPathValid(path)) return;
-            if (store.remove(`${PROJECT_ROOT}/${path}`)) void request("remove", [path]);
+            if (!environmentPathValid(path)) throw pathInvalid(path);
+            if (!store.remove(environmentPath(path))) {
+                throw new Error(`can't remove ${path}: nothing is there`);
+            }
+            void passOn("remove", [path]);
         },
         rename(from, to) {
-            if (!projectPathValid(from) || !projectPathValid(to)) return;
-            const moved = store.rename(`${PROJECT_ROOT}/${from}`, `${PROJECT_ROOT}/${to}`);
-            if (moved) void request("rename", [from, to]);
+            if (!environmentPathValid(from)) throw pathInvalid(from);
+            if (!environmentPathValid(to)) throw pathInvalid(to);
+            if (!store.rename(environmentPath(from), environmentPath(to))) {
+                const reasons = `nothing is there, something is at ${to}, or ${to} is inside it`;
+                throw new Error(`can't move ${from} to ${to}: ${reasons}`);
+            }
+            void passOn("rename", [from, to]);
         },
     };
 
@@ -401,12 +508,14 @@ export async function loadRepl(hooks = {}) {
 
     /**
      * The running program: its worker, how to finish its `run`, and, on an isolated page, the
-     * queue its connections go through and the connections it hasn't closed yet.
+     * queue its connections go through, the connections it hasn't closed yet and the ports it
+     * listens on.
      * @typedef {object} Program
      * @property {Worker} worker
      * @property {(status: string) => void} finish
      * @property {ConnectionQueue | null} connectionQueue
      * @property {Map<number, PendingConnection>} connections
+     * @property {Set<number>} ports
      */
 
     /** @type {Program | null} */
@@ -414,25 +523,37 @@ export async function loadRepl(hooks = {}) {
     let connectionNext = 1;
 
     /**
-     * Hands `request` to the running program as a new connection on its listening socket.
-     * @param {HttpRequest} request
-     * @returns {Promise<HttpResponse>} the program's response, once it closes the connection.
+     * Hands `httpRequest` to the running program as a new connection on the socket listening on
+     * `port`.
+     * @param {HttpRequest} httpRequest
+     * @param {number} port
+     * @returns {Promise<HttpResponse | null>} the program's response, once it closes the
+     *   connection, or null when nothing listens on `port`.
      */
-    function serve(request) {
-        if (program === null) {
-            return Promise.resolve(http.responseText(503, "no program is running\n"));
-        }
-        if (program.connectionQueue === null) {
-            const message = "serving needs a cross-origin isolated page\n";
-            return Promise.resolve(http.responseText(503, message));
+    function serve(httpRequest, port) {
+        if (program === null || program.connectionQueue === null || !program.ports.has(port)) {
+            return Promise.resolve(null);
         }
         const id = connectionNext;
         connectionNext += 1;
         const { connections, connectionQueue } = program;
         return new Promise((resolve) => {
             connections.set(id, { chunks: [], resolve });
-            void connectionQueue.push(id, http.requestBytes(request));
+            void connectionQueue.push(id, port, http.requestBytes(httpRequest));
         });
+    }
+
+    /**
+     * Ends connection `id` with the response `respond` builds from what the program wrote on it.
+     * @param {Program} owner
+     * @param {number} id
+     * @param {(chunks: Array<Uint8Array>) => HttpResponse} respond
+     */
+    function connectionEnd(owner, id, respond) {
+        const connection = owner.connections.get(id);
+        if (connection === undefined) return;
+        owner.connections.delete(id);
+        connection.resolve(respond(connection.chunks));
     }
 
     /**
@@ -441,18 +562,18 @@ export async function loadRepl(hooks = {}) {
      * @param {number} id
      */
     function connectionClose(owner, id) {
-        const connection = owner.connections.get(id);
-        if (connection === undefined) return;
-        owner.connections.delete(id);
-        let length = 0;
-        for (const chunk of connection.chunks) length += chunk.length;
-        const bytes = new Uint8Array(length);
-        let at = 0;
-        for (const chunk of connection.chunks) {
-            bytes.set(chunk, at);
-            at += chunk.length;
-        }
-        connection.resolve(http.responseParse(bytes));
+        connectionEnd(owner, id, (chunks) => http.responseParse(http.chunksJoin(chunks)));
+    }
+
+    /**
+     * Ends connection `id`, which the program refused: its socket stopped listening, or its
+     * backlog was full.
+     * @param {Program} owner
+     * @param {number} id
+     */
+    function connectionRefuse(owner, id) {
+        const message = "the program refused the connection\n";
+        connectionEnd(owner, id, () => http.responseText(502, message));
     }
 
     function stopProgram() {
@@ -469,9 +590,9 @@ export async function loadRepl(hooks = {}) {
     async function run(path, runHooks = {}) {
         const { onStart, onListen, onOutput } = runHooks;
         stopProgram();
-        if (!projectPathValid(path)) return `not a file path: ${path}\n`;
+        if (!environmentPathValid(path)) return `not a file path: ${path}\n`;
         const reply = await guarded("compile", [path]);
-        if (!reply.ok) return `${reply.error}; the session was restarted\n`;
+        if (!reply.ok) return restartedText(reply.error);
         const compiled = /** @type {{ program: Uint8Array | null, text: string }} */ (reply.value);
         if (compiled.program === null) return compiled.text;
         const bytes = compiled.program;
@@ -494,6 +615,7 @@ export async function loadRepl(hooks = {}) {
                 finish,
                 connectionQueue: queueMemory === null ? null : new ConnectionQueue(queueMemory),
                 connections: new Map(),
+                ports: new Set(),
             };
 
             /** @param {string} status */
@@ -501,11 +623,10 @@ export async function loadRepl(hooks = {}) {
                 if (program !== owner) return;
                 program = null;
                 programWorker.terminate();
-                for (const connection of owner.connections.values()) {
-                    const message = "the program ended before it answered\n";
-                    connection.resolve(http.responseText(502, message));
+                const message = "the program ended before it responded\n";
+                for (const id of [...owner.connections.keys()]) {
+                    connectionEnd(owner, id, () => http.responseText(502, message));
                 }
-                owner.connections.clear();
                 emit(stream.decode());
                 const separator = output.length === 0 || output.endsWith("\n") ? "" : "\n";
                 resolve(status.length === 0 ? output : `${output}${separator}${status}\n`);
@@ -519,7 +640,17 @@ export async function loadRepl(hooks = {}) {
                         emit(stream.decode(data.chunk, { stream: true }));
                         break;
                     case "listening":
-                        onListen?.();
+                        owner.ports.add(data.port);
+                        onListen?.(data.port);
+                        break;
+                    case "stopped-listening":
+                        owner.ports.delete(data.port);
+                        break;
+                    case "emptied":
+                        owner.connectionQueue?.emptied();
+                        break;
+                    case "refused":
+                        connectionRefuse(owner, data.id);
                         break;
                     case "send":
                         owner.connections.get(data.id)?.chunks.push(data.chunk);
@@ -545,40 +676,41 @@ export async function loadRepl(hooks = {}) {
         preview: (line) => text("preview", line),
         async outline(line) {
             const reply = await guarded("outline", [line]);
+            /** @type {(error: string) => Outline} */
+            const outlineEmpty = (error) => ({ source: "", ast: [], zir: [], error });
+            if (!reply.ok) return outlineEmpty(reply.error);
+            // ? The compiler writes the outline as JSON, or an empty outline naming its error, so
+            // text that doesn't parse is a defect worth showing.
             try {
-                if (reply.ok) return /** @type {Outline} */ (JSON.parse(String(reply.value)));
-            } catch {
-                return { source: "", ast: [], zir: [], error: "the outline was cut off" };
+                return /** @type {Outline} */ (JSON.parse(String(reply.value)));
+            } catch (error) {
+                return outlineEmpty(`the outline isn't valid JSON: ${String(error)}`);
             }
-            return { source: "", ast: [], zir: [], error: reply.ok ? "" : reply.error };
         },
-        async feed(bytes) {
-            const reply = await guarded("feed", [bytes]);
-            return reply.ok ? /** @type {InputState} */ (reply.value) : emptyInput;
-        },
-        async inputState() {
-            const reply = await guarded("inputState", []);
-            return reply.ok ? /** @type {InputState} */ (reply.value) : emptyInput;
-        },
+        feed: (bytes) => inputStateAfter("feed", [bytes]),
+        inputState: () => inputStateAfter("inputState", []),
         async takeSubmitted() {
-            const reply = await guarded("takeSubmitted", []);
-            return reply.ok ? /** @type {string | null} */ (reply.value) : null;
+            return /** @type {string | null} */ (replyValue(await guarded("takeSubmitted", [])));
         },
         themes: () => themeList,
         fs,
         run,
         serve,
         stopProgram,
-        programRunning: () => program !== null,
         async lower(source) {
             const reply = await guarded("lower", [source]);
             if (!reply.ok) return { ok: false, text: reply.error };
             const { ok, text } = /** @type {{ ok: boolean, text: string }} */ (reply.value);
             if (!ok) return { ok: false, text };
-            const { functions } = /** @type {{ functions: Array<LoweredFunction> }} */ (
-                JSON.parse(text)
-            );
-            return { ok: true, functions };
+            // ? As for the outline, text that doesn't parse is a defect worth showing.
+            try {
+                const { functions } = /** @type {{ functions: Array<LoweredFunction> }} */ (
+                    JSON.parse(text)
+                );
+                return { ok: true, functions };
+            } catch (error) {
+                return { ok: false, text: `the lowering isn't valid JSON: ${String(error)}` };
+            }
         },
         stop: () => restart("stopped"),
     };

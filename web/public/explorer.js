@@ -8,7 +8,7 @@
 // and down to everything generated from it. The chain stays picked until another is, and the panel
 // under the editor spells it out, with a note on each instruction it reaches.
 
-import { element } from "./dom.js";
+import { element, requestSequence } from "./dom.js";
 import { backdropRuns } from "./explorer/backdrop.js";
 import { childrenByParent, reachable } from "./explorer/graph.js";
 import { startNotes } from "./explorer/notes.js";
@@ -38,7 +38,7 @@ import { STAGES, buildStages, innermostSpan, nodesAt, spanBounds } from "./explo
  */
 
 /** @type {Record<StageName, string>} */
-const STAGE_TITLES = { ast: "AST", zir: "ZIR", air: "AIR", mir: "MIR", asm: "assembly" };
+const STAGE_TITLES = { ast: "AST", zir: "ZIR", air: "AIR", mir: "MIR", assembly: "assembly" };
 
 /** How many lines of a stage the explanation shows. */
 const EXPLANATION_LINES = 5;
@@ -47,6 +47,23 @@ const EXPLANATION_LINES = 5;
 const OUTLINE_IDLE = 150;
 /** How long it waits before it lowers the snippet, a whole compile, in ms. */
 const LOWERING_IDLE = 700;
+
+/**
+ * The characters the compiler trims off both ends of a snippet before it outlines, previews or
+ * lowers it (see `replOutline` and `replLower` in `src/wasm.zig`).
+ */
+const TRIMMED = " \t\r\n";
+
+/**
+ * @param {string} text
+ * @returns {number} how many characters the compiler trims off the start of `text`; all of them
+ *   when it is blank.
+ */
+function trimmedStart(text) {
+    let start = 0;
+    while (start < text.length && TRIMMED.includes(text[start])) start += 1;
+    return start;
+}
 
 /**
  * @param {string} title
@@ -108,8 +125,8 @@ export function startExplorer(binding) {
     let children = new Map();
     /** @type {Array<Coupled>} */
     let coupled = [];
-    /** Counts explanations, so notes that arrive after a newer pick are dropped. */
-    let explanation = 0;
+    /** Starts an explanation; notes that arrive after a newer pick are dropped. */
+    const startExplanation = requestSequence();
 
     /**
      * @param {Pick | null} picked
@@ -133,18 +150,13 @@ export function startExplorer(binding) {
         renderExplanation(reached);
     }
 
-    /**
-     * @param {Set<string>} reached
-     */
-    function renderBackdrop(reached) {
-        /** @type {Set<string | null>} */
-        const spans = new Set([...reached].map((id) => stages.nodes.get(id)?.span ?? null));
-        const [pickLo, pickHi] = pick?.span == null ? [0, 0] : spanBounds(pick.span);
-        /** @type {(span: string, lo: number, hi: number) => boolean} */
-        const picked = (span, lo, hi) => {
-            return pick !== null && (spans.has(span) || (lo >= pickLo && hi <= pickHi));
-        };
-        backdrop.replaceChildren(...backdropRuns(editor.value, sourceBase, stages.colors, picked));
+    /** @returns {[number, number]} the picked span's bounds, or an empty range at 0. */
+    function pickSpanBounds() {
+        return pick?.span == null ? [0, 0] : spanBounds(pick.span);
+    }
+
+    /** Scrolls the backdrop to where the editor is scrolled. */
+    function scrollBackdrop() {
         backdrop.scrollTop = editor.scrollTop;
         backdrop.scrollLeft = editor.scrollLeft;
     }
@@ -152,9 +164,23 @@ export function startExplorer(binding) {
     /**
      * @param {Set<string>} reached
      */
+    function renderBackdrop(reached) {
+        /** @type {Set<string | null>} */
+        const spans = new Set([...reached].map((id) => stages.nodes.get(id)?.span ?? null));
+        const [pickLo, pickHi] = pickSpanBounds();
+        /** @type {(span: string, lo: number, hi: number) => boolean} */
+        const picked = (span, lo, hi) => {
+            return pick !== null && (spans.has(span) || (lo >= pickLo && hi <= pickHi));
+        };
+        backdrop.replaceChildren(...backdropRuns(editor.value, sourceBase, stages.colors, picked));
+        scrollBackdrop();
+    }
+
+    /**
+     * @param {Set<string>} reached
+     */
     function renderExplanation(reached) {
-        explanation += 1;
-        const current = explanation;
+        const isLatest = startExplanation();
         if (pick === null) {
             explainSource.textContent = "";
             explainStages.replaceChildren();
@@ -162,7 +188,7 @@ export function startExplorer(binding) {
             return;
         }
         const source = outlineShown?.source ?? "";
-        const [lo, hi] = pick.span === null ? [0, 0] : spanBounds(pick.span);
+        const [lo, hi] = pickSpanBounds();
         explainSource.textContent = pick.span === null ? "-" : source.slice(lo, hi);
 
         const nodes = [...reached].map((id) => stages.nodes.get(id)).filter((node) => {
@@ -180,12 +206,12 @@ export function startExplorer(binding) {
         for (const node of nodes) {
             if (node.name === null) continue;
             if (node.stage === "air") named.set(`air/${node.name}`, ["air", node.name]);
-            if (node.stage === "asm") named.set(`${arch}/${node.name}`, [arch, node.name]);
+            if (node.stage === "assembly") named.set(`${arch}/${node.name}`, [arch, node.name]);
         }
         explainNotes.replaceChildren();
         void Promise.all([...named.values()].map(([set, name]) => notes.note(set, name)))
             .then((loaded) => {
-                if (current !== explanation) return;
+                if (!isLatest()) return;
                 explainNotes.replaceChildren(...loaded.filter((note) => note !== null));
             });
     }
@@ -256,31 +282,27 @@ export function startExplorer(binding) {
         setPick(span === null ? null : { starts: nodesAt(stages.nodes, span), span });
     });
 
-    editor.addEventListener("scroll", () => {
-        backdrop.scrollTop = editor.scrollTop;
-        backdrop.scrollLeft = editor.scrollLeft;
-    });
+    editor.addEventListener("scroll", scrollBackdrop);
 
-    /** Counts outline requests, so an answer that arrives after a newer edit is dropped. */
-    let outlineRequest = 0;
+    /** Starts an outline request; a reply that arrives after a newer edit is dropped. */
+    const startOutline = requestSequence();
 
     async function renderOutline() {
-        outlineRequest += 1;
-        const request = outlineRequest;
+        const isLatest = startOutline();
         const value = editor.value;
-        const source = value.trim();
-        if (source.length === 0) {
+        const start = trimmedStart(value);
+        if (start === value.length) {
             outlineShown = null;
             outResult.textContent = "";
             render();
             return;
         }
-        const outlined = await binding.outline(source);
-        const result = (await binding.preview(source)).trim();
-        if (request !== outlineRequest) return;
-        // ? The outline's offsets address the trimmed input; the editor holds it after any leading
-        // whitespace.
-        sourceBase = Math.max(value.indexOf(outlined.source), 0);
+        const outlined = await binding.outline(value);
+        const result = (await binding.preview(value)).trim();
+        if (!isLatest()) return;
+        // ? The outline's offsets address the input as the compiler trims it, which starts in the
+        // editor after the characters trimmed off.
+        sourceBase = start;
         outlineShown = outlined;
         outResult.textContent = result || outlined.error || "";
         render();
@@ -297,7 +319,7 @@ export function startExplorer(binding) {
         if (source === sourceLowered) return;
         sourceLowered = source;
         status.classList.remove("error");
-        if (source.trim().length === 0) {
+        if (trimmedStart(source) === source.length) {
             status.textContent = "";
             return;
         }

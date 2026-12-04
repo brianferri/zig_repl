@@ -1,7 +1,7 @@
 // The editor's backdrop: a copy of its text behind the transparent textarea, with each colored
 // span as an element of its own. Where spans nest, the innermost one colors the text.
 
-import { spanBounds } from "./stages.js";
+import { spanBounds, spanKey } from "./stages.js";
 import { colorClass } from "./rows.js";
 
 /**
@@ -19,7 +19,7 @@ export function backdropRuns(text, base, colors, picked) {
     widest.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
     for (const [lo, hi] of widest) {
         const from = Math.min(lo + base, text.length);
-        owners.fill(`${lo}:${hi}`, from, Math.min(hi + base, text.length));
+        owners.fill(spanKey({ lo, hi }), from, Math.min(hi + base, text.length));
     }
 
     /** @type {Array<Node>} */

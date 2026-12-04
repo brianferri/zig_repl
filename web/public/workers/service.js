@@ -5,10 +5,11 @@
 //   response, which makes the page cross-origin isolated. Isolation is what lets the page share
 //   memory with a program's worker (see `ConnectionQueue.js`), and a static host can't set those
 //   headers.
-// - It answers requests under `./serve/` by forwarding them to a page running a program, whose
-//   program serves them through its listening socket. It asks each open page in turn, and the
-//   first that runs a program answers. The pages are the only record of which one serves, since
-//   the browser ends an idle service worker along with its memory.
+// - It responds to requests under `./:<port>/` by forwarding them to the page whose program listens
+//   on that port, which serves them through its listening socket. It asks each open page in turn,
+//   and the first whose program listens on the port responds; a page whose compiler is still
+//   starting declines at once (see `app.js`). The pages are the only record of which one serves,
+//   since the browser ends an idle service worker along with its memory.
 //
 // @see https://web.dev/articles/coop-coep
 
@@ -35,27 +36,26 @@
  * @property {(message: unknown, transfer: Array<Transferable>) => void} postMessage
  */
 
-/**
- * A program's response, as a page passes it back.
- * @typedef {object} PageResponse
- * @property {number} status
- * @property {string} statusText
- * @property {Array<[string, string]>} headers
- * @property {Uint8Array<ArrayBuffer>} body
- */
+import { responseText } from "../http.js";
+import { PORT_MAX } from "../wasi.js";
+
+/** @typedef {import("../http.js").HttpRequest} HttpRequest */
+/** @typedef {import("../http.js").HttpResponse} HttpResponse */
 
 /**
- * A page's answer to a forwarded request: whether it runs a program, and if so, the program's
- * response.
+ * A page's reply to a forwarded request: whether its program listens on the request's port, and
+ * if so, the program's response.
  * @typedef {object} PageReply
  * @property {boolean} serving
- * @property {PageResponse} [response]
+ * @property {HttpResponse} [response]
  */
 
 const scope = /** @type {Scope} */ (/** @type {unknown} */ (self));
 
-/** Requests whose path starts here reach the running program. */
-const SERVE_PREFIX = new URL("./serve/", scope.registration.scope).pathname;
+/** The path of the service worker's scope, which the ports' paths start with. */
+const SCOPE_PATH = new URL(scope.registration.scope).pathname;
+/** A path under the scope that starts with `:`, whose text up to the next `/` names a port. */
+const PORT_PATH = /^:([^/]*)(.*)$/;
 
 scope.addEventListener("install", () => {
     void scope.skipWaiting();
@@ -68,15 +68,18 @@ scope.addEventListener("activate", (event) => {
 scope.addEventListener("fetch", (event) => {
     const url = new URL(event.request.url);
     if (url.origin !== location.origin) return;
-    if (url.pathname.startsWith(SERVE_PREFIX)) {
-        event.respondWith(serve(event.request, url));
+    const portPath = url.pathname.startsWith(SCOPE_PATH)
+        ? PORT_PATH.exec(url.pathname.slice(SCOPE_PATH.length))
+        : null;
+    if (portPath !== null) {
+        event.respondWith(serve(event.request, portPath[1], portPath[2], url.search));
         return;
     }
     event.respondWith(isolated(event.request));
 });
 
 /**
- * The statuses whose response must be built without a body; a revalidated script comes back as
+ * The statuses whose response must be built with a null body; a revalidated script comes back as
  * 304 (see https://fetch.spec.whatwg.org/#null-body-status).
  */
 const STATUSES_NULL_BODY = new Set([101, 103, 204, 205, 304]);
@@ -98,20 +101,34 @@ async function isolated(request) {
 }
 
 /**
- * Forwards `request` to the first open page that runs a program and returns the program's
- * response.
+ * Forwards `request` to the first open page whose program listens on the port and returns the
+ * program's response.
  * @param {Request} request
- * @param {URL} url
+ * @param {string} portText - the port as the path spells it.
+ * @param {string} path - the rest of the path, which the program sees.
+ * @param {string} search - the query, `?` included.
  * @returns {Promise<Response>}
  */
-async function serve(request, url) {
+async function serve(request, portText, path, search) {
+    const port = /^[0-9]{1,5}$/.test(portText) ? Number(portText) : 0;
+    if (port < 1 || port > PORT_MAX) {
+        return pageResponse(responseText(400, `not a port: ${portText}\n`));
+    }
     const body = new Uint8Array(await request.arrayBuffer());
-    const target = `/${url.pathname.slice(SERVE_PREFIX.length)}${url.search}`;
+    const target = `${path === "" ? "/" : path}${search}`;
     const headers = [...request.headers];
     const { method } = request;
 
     for (const client of await scope.clients.matchAll({ type: "window" })) {
-        const forwarded = { type: "http-request", method, target, headers, body: body.slice() };
+        /** @type {HttpRequest & { type: "http-request", port: number }} */
+        const forwarded = {
+            type: "http-request",
+            port,
+            method,
+            target,
+            headers,
+            body: body.slice(),
+        };
         const channel = new MessageChannel();
         /** @type {Promise<PageReply>} */
         const reply = new Promise((resolve) => {
@@ -121,20 +138,20 @@ async function serve(request, url) {
 
         const { serving, response } = await reply;
         if (!serving || response === undefined) continue;
-        const responseHeaders = new Headers(response.headers);
-        responseHeaders.set("Cross-Origin-Resource-Policy", "same-origin");
-        const { status, statusText } = response;
-        return new Response(response.body, { status, statusText, headers: responseHeaders });
+        return pageResponse(response);
     }
-    return text(503, "no program is running; run one from the environment tab\n");
+    return pageResponse(responseText(502, `no program in this browser listens on port ${port}\n`));
 }
 
 /**
- * @param {number} status
- * @param {string} message
+ * `response` as the page receives it, marked as a same-origin resource so the isolated page may
+ * load it.
+ * @param {HttpResponse} response
  * @returns {Response}
  */
-function text(status, message) {
-    const headers = { "content-type": "text/plain; charset=utf-8" };
-    return new Response(message, { status, headers });
+function pageResponse(response) {
+    const headers = new Headers(response.headers);
+    headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    const { status, statusText } = response;
+    return new Response(response.body, { status, statusText, headers });
 }
