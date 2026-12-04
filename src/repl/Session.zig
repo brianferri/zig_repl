@@ -1,16 +1,16 @@
 //! A REPL session: one live `Compilation` driven by the real compiler.
 //!
-//! Each line is appended to a source file as a declaration; an incremental `update` analyzes
-//! the new declaration, and an expression's folded value is read back from the `InternPool`.
-//! Earlier lines stay in the file, so a later line sees the bindings they introduced -- that is
-//! the session state. Analysis is incremental, so a line's cost is independent of the history.
+//! Each line is appended to a source file as a declaration, and an incremental `update` analyzes
+//! the new declaration. An expression runs on the interpreter as a function body, and its value is
+//! read back from the interpreter's memory (see `evalExpr`). Earlier lines stay in the file, so a
+//! later line sees the bindings they introduced -- that is the session state.
 //!
 //! A line that fails analysis is rolled back out of the source file, so it does not poison the
 //! lines that follow it.
 //!
-//! A process may hold several sessions, each growing its own source directory. The interpreter's
-//! body-capture hook and the output intrinsic are process-wide, so a session points them at itself
-//! before each update and run (see `activate`).
+//! A process may run several sessions, each growing its own source directory. The interpreter's
+//! body-capture hook is process-wide, so a session points it at itself before each update and run
+//! (see `activate`).
 
 const std = @import("std");
 const compiler = @import("compiler");
@@ -22,20 +22,32 @@ const Type = compiler.Type;
 const Value = compiler.Value;
 const InternPool = compiler.InternPool;
 const Environment = @import("env.zig").Environment;
-const intrinsics = @import("intrinsics.zig");
 const interp = @import("interp.zig");
+const InputShape = @import("front.zig").InputShape;
 
 const assert = std.debug.assert;
 const Session = @This();
 
-/// The most declarations a session holds.
+/// The most lines a session accepts.
 pub const lines_max: u32 = 4096;
 
 /// The last line of an output cut off at the end of the buffer it was written to.
 pub const truncated_marker = "\n[output truncated]\n";
 
-/// The session's source file, in its source directory.
-const source_name = "repl.zig";
+/// The file the session's lines are appended to, in its source directory.
+const source_name = "session.zig";
+
+/// The session's root file, in its source directory. It declares what std reads from the root
+/// module, here the program's debug information (see `std.debug.SelfInfo`), and imports the lines'
+/// file, so the lines' namespace contains only what the lines declare.
+const root_name = "root.zig";
+const root_source = "pub const debug = @import(\"" ++ repl_module_name ++ "\").debug;\n" ++
+    "comptime { _ = @import(\"" ++ source_name ++ "\"); }\n";
+
+/// The `repl` module, which the root file imports as `@import("repl")`: the prelude, in a
+/// directory of that name in the session's source directory.
+const repl_module_name = "repl";
+const repl_module_root = "prelude.zig";
 
 gpa: std.mem.Allocator,
 /// The directory the session grows its source file in, relative to the global cache directory.
@@ -54,16 +66,11 @@ line_count: u32,
 sink_buf: [16 * 1024]u8,
 sink: std.Io.Writer,
 interpreter: interp.Interpreter,
-/// The output intrinsic's name interned in this session's pool (see `intrinsics.write_byte_name`).
-write_byte_name: InternPool.OptionalNullTerminatedString,
-/// The page intrinsics' names interned in this session's pool (see `intrinsics.page_map_name`).
-page_map_name: InternPool.OptionalNullTerminatedString,
-page_unmap_name: InternPool.OptionalNullTerminatedString,
 
 /// Stands up the session against the standard library at `zig_lib`, caching incremental state
 /// under `cache_dir` and growing its source file in `source_dir`, a directory relative to the
-/// global cache directory that no other live session uses. Heap-allocated so the `Io` it owns
-/// keeps a stable address.
+/// global cache directory that no other live session uses. Heap-allocated so the `Io` it owns has
+/// a stable address.
 pub fn init(
     gpa: std.mem.Allocator,
     zig_lib: []const u8,
@@ -85,34 +92,21 @@ pub fn init(
     self.source_dir = try arena.dupe(u8, source_dir);
     self.source_path = try std.fs.path.join(arena, &.{ source_dir, source_name });
     self.source = .empty;
-    try self.source.appendSlice(gpa, intrinsics.root_header);
     self.line_count = 0;
     self.sink = .fixed(&self.sink_buf);
     self.interpreter = .init(gpa);
-    self.write_byte_name = .none;
-    self.page_map_name = .none;
-    self.page_unmap_name = .none;
+    self.interpreter.process.output = &self.sink;
     interp.register();
     self.activate();
 
     try self.standUp(zig_lib, cache_dir);
     self.intern_pool = &self.comp.zcu.?.intern_pool;
 
-    {
-        var guard = self.zcu().acquire();
-        defer guard.release();
-        self.write_byte_name = try self.internName(guard.pt.tid, intrinsics.write_byte_symbol);
-        self.page_map_name = try self.internName(guard.pt.tid, intrinsics.page_map_symbol);
-        self.page_unmap_name = try self.internName(guard.pt.tid, intrinsics.page_unmap_symbol);
-    }
-    self.activate();
-
     return self;
 }
 
 pub fn deinit(self: *Session) void {
     if (interp.active == &self.interpreter) interp.active = null;
-    if (intrinsics.sink == &self.sink) intrinsics.sink = null;
     self.interpreter.deinit();
     self.comp.destroy();
     self.env.closeDirectories(&self.dirs);
@@ -126,139 +120,81 @@ pub fn zcu(self: *Session) *Zcu {
     return self.comp.zcu.?;
 }
 
-/// Points the interpreter's body-capture hook and the output intrinsic at this session, which
-/// serve one session at a time (see `interp.active` and `intrinsics.sink`).
+/// Points the interpreter's body-capture hook at this session, which it serves one session at a
+/// time (see `interp.active`).
 fn activate(self: *Session) void {
     interp.active = &self.interpreter;
-    intrinsics.sink = &self.sink;
-    intrinsics.write_byte_name = self.write_byte_name;
-    intrinsics.page_map_name = self.page_map_name;
-    intrinsics.page_unmap_name = self.page_unmap_name;
-}
-
-/// `symbol` interned in the session's pool.
-fn internName(
-    self: *Session,
-    tid: Zcu.PerThread.Id,
-    symbol: []const u8,
-) !InternPool.OptionalNullTerminatedString {
-    const name = try self.intern_pool.getOrPutString(
-        self.gpa,
-        self.io,
-        tid,
-        symbol,
-        .no_embedded_nulls,
-    );
-    return name.toOptional();
 }
 
 /// Removes every line: the session declares nothing, and every container-level `var` is back at
 /// its initializer. The next update drops the lines' analysis (see `interp.Interpreter.reset` for
-/// what the interpreter keeps).
+/// what the interpreter retains).
 pub fn reset(self: *Session) !void {
     self.interpreter.reset();
-    self.source.shrinkRetainingCapacity(intrinsics.root_header.len);
+    self.source.clearRetainingCapacity();
     self.line_count = 0;
     try self.writeSource();
 }
 
-/// Evaluates `expr` and returns its value, comptime first. The line is a declaration's comptime
-/// initializer (see `evalComptime`), so `@inComptime()` holds and the compiler's comptime rules apply.
-/// When the compiler rejects the initializer because evaluating it needs runtime, the line runs as a
-/// function body instead (see `evalRuntime`). Earlier declarations stay in scope, so `expr` may
-/// reference them.
+/// Evaluates `expr` and returns its value. The line runs as a function body, where the compiler
+/// computes every comptime-known part as it does in any function, and the rest runs on the
+/// interpreter (see `evalRuntime` and `InputShape.ExpressionSource`). A line whose result is
+/// comptime-only, such as a type, doesn't have a runtime value, so its value comes from a
+/// declaration's comptime initializer (see `evalComptime`). Earlier declarations stay in
+/// scope, so `expr` may reference them; the update analyzes the body and every function it calls,
+/// and reports their errors as it does for any source file.
 pub fn evalExpr(self: *Session, expr: []const u8, diag: *std.Io.Writer) !Value {
     assert(expr.len > 0);
     try self.ensureLineFree(diag);
 
-    const name = try std.fmt.allocPrint(self.gpa, "__line{d}", .{self.line_count});
+    const name = try self.lineName();
     defer self.gpa.free(name);
 
     const mark = self.source.items.len;
-    var comptime_diag: std.Io.Writer.Allocating = .init(self.gpa);
-    defer comptime_diag.deinit();
-    const comptime_value = self.evalComptime(name, expr, mark, &comptime_diag.writer) catch |err| {
-        try diag.writeAll(comptime_diag.written());
+    var expression_source: InputShape.ExpressionSource = try .init(self.gpa, name, expr);
+    defer expression_source.deinit(self.gpa);
+    try self.appendAndUpdate(expression_source.text);
+
+    const nav = try self.findNav(name) orelse return self.reject(mark, diag);
+    const fn_value = self.resolveNav(nav) catch |err| switch (err) {
+        error.AnalysisFail => return self.reject(mark, diag),
+        else => |other| return other,
+    };
+    const fn_info = self.zcu().typeToFunc(fn_value.typeOf(self.zcu())).?;
+    const return_ty: Type = .fromInterned(fn_info.return_type);
+    if (return_ty.comptimeOnly(self.zcu())) {
+        // ? The function's address errors for a comptime-only result, and the comptime
+        // initializer reports the line's own errors.
+        try self.rollback(mark);
+        return self.evalComptime(name, expr, diag);
+    }
+
+    self.reportErrors(diag) catch |err| {
+        try self.rollback(mark);
         return err;
     };
-    return comptime_value orelse self.evalRuntime(name, expr, mark, comptime_diag.written(), diag);
+    return self.evalRuntime(fn_value, mark, diag);
 }
 
-/// Evaluates `expr` in a declaration's comptime scope, as the compiler evaluates a `const` initializer,
-/// and returns the folded value. Returns `null` when the compiler rejects the initializer because it
-/// needs runtime (see `needsRuntime`), with that diagnostic rendered to `diag` and the line rolled
-/// back; any other compile error rejects the line.
-///
-/// The `comptime` block references the line as a file references its own declarations, so the
-/// compiler analyzes it and reports its errors, with their causes in other declarations, as it does
-/// for any source file (see `std.start`).
-fn evalComptime(self: *Session, name: []const u8, expr: []const u8, mark: usize, diag: *std.Io.Writer) !?Value {
-    const const_decl = try std.fmt.allocPrint(self.gpa, "pub const {0s} = {1s};\ncomptime {{ _ = {0s}; }}\n", .{ name, expr });
+/// Evaluates `expr` in a declaration's comptime scope, as the compiler evaluates a `const`
+/// initializer, and returns its value (see `InputShape.comptimeExpressionSource`). A compile error
+/// rejects the line, as it rejects the declaration in any source file.
+fn evalComptime(self: *Session, name: []const u8, expr: []const u8, diag: *std.Io.Writer) !Value {
+    const mark = self.source.items.len;
+    const const_decl = try InputShape.comptimeExpressionSource(self.gpa, name, expr);
     defer self.gpa.free(const_decl);
     try self.appendAndUpdate(const_decl);
 
-    const nav = self.findNav(name) orelse return try self.reject(mark, diag);
-    if (self.resolveNav(nav)) |value| return value else |err| switch (err) {
-        error.AnalysisFail => {},
-        else => return err,
-    }
-    if (!self.needsRuntime(nav)) return try self.reject(mark, diag);
-
-    self.reportErrors(diag) catch |err| switch (err) {
-        error.AnalysisFailed => {},
-        else => return err,
+    const nav = try self.findNav(name) orelse return self.reject(mark, diag);
+    return self.resolveNav(nav) catch |err| switch (err) {
+        error.AnalysisFail => return self.reject(mark, diag),
+        else => |other| return other,
     };
-    self.rollback(mark);
-    return null;
 }
 
-/// Whether the compiler rejected `nav`'s initializer because evaluating it at comptime needs runtime:
-/// a runtime operation, a runtime value, or a call that only runs at runtime. Each such error explains
-/// why its block is comptime with a note placed at the initializer, the source the compiler gives the
-/// initializer's comptime reason (see `Sema.Block.explainWhyBlockIsComptime` and
-/// `Zcu.PerThread.analyzeNavVal`).
-fn needsRuntime(self: *Session, nav: InternPool.Nav.Index) bool {
-    const z = self.zcu();
-    const error_msg = z.failed_analysis.get(.wrap(.{ .nav_val = nav })) orelse return false;
-    const decl_inst = z.intern_pool.getNav(nav).analysis.?.zir_index;
-    for (error_msg.notes) |note| {
-        const src = note.src_loc;
-        if (src.baseline.inst == decl_inst and src.baseline.node == .main and
-            src.offset == .node_offset_var_decl_init and src.offset.node_offset_var_decl_init == .zero) return true;
-    }
-    return false;
-}
-
-/// Evaluates `expr` as a function body and returns the value the interpreter yields. This is the
-/// compiler's runtime context: the `comptime` keyword keeps its meaning inside `expr`, and an ill-typed
-/// expression or call is rejected exactly as the compiler rejects it.
-///
-/// The `comptime` block takes the function's address, which references its body for runtime analysis
-/// (see `Sema.maybeQueueFuncBodyAnalysis`), so the update analyzes the body and every function it
-/// calls and reports their errors as it does for any source file. A comptime-only result has no
-/// runtime evaluation, so for one the comptime initializer's diagnostic, `comptime_diagnostic`, is the
-/// line's error.
-fn evalRuntime(
-    self: *Session,
-    name: []const u8,
-    expr: []const u8,
-    mark: usize,
-    comptime_diagnostic: []const u8,
-    diag: *std.Io.Writer,
-) !Value {
-    const fn_decl = try std.fmt.allocPrint(self.gpa, "pub fn {0s}() @TypeOf({1s}) {{ return {1s}; }}\ncomptime {{ _ = &{0s}; }}\n", .{ name, expr });
-    defer self.gpa.free(fn_decl);
-    try self.append(fn_decl, diag);
-
-    const nav = self.findNav(name) orelse return error.DeclNotFound;
-    const fn_value = try self.resolveNav(nav);
-    const return_ty: Type = .fromInterned(self.zcu().typeToFunc(fn_value.typeOf(self.zcu())).?.return_type);
-    if (return_ty.comptimeOnly(self.zcu())) {
-        try diag.writeAll(comptime_diagnostic);
-        self.rollback(mark);
-        return error.AnalysisFailed;
-    }
-
+/// Runs the line's function, `fn_value`, on the interpreter and returns the value it yields. A run
+/// that stops rolls the line back, with why it stopped rendered to `diag`.
+fn evalRuntime(self: *Session, fn_value: Value, mark: usize, diag: *std.Io.Writer) !Value {
     self.sink.end = 0;
     self.activate();
     const result = run: {
@@ -267,11 +203,16 @@ fn evalRuntime(
         break :run self.interpreter.run(guard.pt, fn_value.toIntern(), &.{});
     };
     return result catch |err| {
-        self.rollback(mark);
+        try self.rollback(mark);
         if (err == error.OutOfMemory) return error.OutOfMemory;
         try self.reportRunFailure(err, diag);
         return error.AnalysisFailed;
     };
+}
+
+/// The name the next line's declaration takes, unique among the session's lines.
+pub fn lineName(self: *Session) ![]u8 {
+    return std.fmt.allocPrint(self.gpa, "__line{d}", .{self.line_count});
 }
 
 /// Fails with `error.AnalysisFailed`, the reason rendered to `diag`, when the session already has
@@ -295,25 +236,31 @@ pub fn takeOutput(self: *Session, diag: *std.Io.Writer) !void {
 /// Renders why a run stopped to `diag`, after what it printed before it stopped.
 fn reportRunFailure(self: *Session, err: interp.Error, diag: *std.Io.Writer) !void {
     try self.takeOutput(diag);
-    try diag.print("error: the interpreter stopped: {t}\n", .{err});
+    switch (err) {
+        error.Terminated, error.Unsupported => {
+            try diag.print("error: {f}\n", .{self.interpreter.process.stop.?});
+        },
+        else => try diag.print("error: the interpreter stopped: {t}\n", .{err}),
+    }
 }
 
-/// Renders the compiler's errors for the failed line to `diag` and rolls the line out of the source,
-/// so the lines that follow it stay clean. Returns `error.AnalysisFailed` for the caller to report a
-/// rejection. The errors are read before the rollback, while the analysis state holds them.
+/// Renders the compiler's errors for the failed line to `diag` and rolls the line out of the
+/// source, so the lines that follow it stay clean. Returns `error.AnalysisFailed` for the caller to
+/// report a rejection. The errors are read before the rollback, while the analysis state still has
+/// them.
 fn reject(self: *Session, mark: usize, diag: *std.Io.Writer) !Value {
     self.reportErrors(diag) catch |err| switch (err) {
         error.AnalysisFailed => {},
         else => return err,
     };
-    self.rollback(mark);
+    try self.rollback(mark);
     return error.AnalysisFailed;
 }
 
 /// Adds a declaration (`const`/`var`/`fn`/...) to the session; it binds a name for later lines
-/// but yields no value. A statement terminator is supplied when the line needs one: a `const`/`var`
-/// binding ends in `;`, while a `fn`/`test`/`comptime` body ends in `}`, so the parser decides. A
-/// line that parses neither way goes in as written, so the compiler's error describes it.
+/// but doesn't yield a value. A statement terminator is supplied when the line needs one: a
+/// `const`/`var` binding ends in `;`, and a `fn`/`test`/`comptime` body ends in `}`, so the parser
+/// decides. A line that parses neither way goes in as written, so the compiler reports its error.
 pub fn declare(self: *Session, source: []const u8, diag: *std.Io.Writer) !void {
     assert(source.len > 0);
     try self.ensureLineFree(diag);
@@ -322,8 +269,8 @@ pub fn declare(self: *Session, source: []const u8, diag: *std.Io.Writer) !void {
     assert(trimmed.len > 0);
     const with_semicolon = try std.fmt.allocPrint(self.gpa, "{s};", .{trimmed});
     defer self.gpa.free(with_semicolon);
-    const needs_semicolon = !try self.parsesAsDeclaration(trimmed) and
-        try self.parsesAsDeclaration(with_semicolon);
+    const needs_semicolon = !try InputShape.parsesAsDeclarations(self.gpa, trimmed) and
+        try InputShape.parsesAsDeclarations(self.gpa, with_semicolon);
     const decl = if (needs_semicolon) with_semicolon else trimmed;
     const line = try std.fmt.allocPrint(self.gpa, "{s}\n", .{decl});
     defer self.gpa.free(line);
@@ -331,25 +278,13 @@ pub fn declare(self: *Session, source: []const u8, diag: *std.Io.Writer) !void {
     try self.append(line, diag);
 }
 
-/// Whether `source` parses as complete top-level declarations on its own. A binding missing its
-/// `;` fails to parse, which is how `declare` learns to supply one.
-fn parsesAsDeclaration(self: *Session, source: []const u8) !bool {
-    const sentinel = try self.gpa.allocSentinel(u8, source.len, 0);
-    defer self.gpa.free(sentinel);
-    @memcpy(sentinel, source);
-
-    var tree = try std.zig.Ast.parse(self.gpa, sentinel, .{ .mode = .zig });
-    defer tree.deinit(self.gpa);
-    return tree.errors.len == 0;
-}
-
-/// Appends `decl` to the source file, runs one incremental analysis, and renders its errors to `diag`.
-/// On failure the append is undone, so the next line analyzes a clean file.
+/// Appends `decl` to the source file, runs one incremental analysis, and renders its errors to
+/// `diag`. On failure the append is undone, so the next line analyzes a clean file.
 fn append(self: *Session, decl: []const u8, diag: *std.Io.Writer) !void {
     const mark = self.source.items.len;
     try self.appendAndUpdate(decl);
     self.reportErrors(diag) catch |err| {
-        self.rollback(mark);
+        try self.rollback(mark);
         return err;
     };
 }
@@ -367,18 +302,19 @@ fn appendAndUpdate(self: *Session, decl: []const u8) !void {
 
     self.activate();
     self.comp.update(.none) catch |err| {
-        self.rollback(mark);
+        try self.rollback(mark);
         return err;
     };
 }
 
-/// Drops the last appended declaration from the source file after a failed analysis.
-fn rollback(self: *Session, mark: usize) void {
+/// Drops the last appended declaration from the source file after a failed analysis. The file is
+/// rewritten first, so a failed write leaves the source and the file agreeing.
+fn rollback(self: *Session, mark: usize) !void {
     assert(mark <= self.source.items.len);
     assert(self.line_count > 0);
+    try self.writeFile(self.source_path, self.source.items[0..mark]);
     self.source.shrinkRetainingCapacity(mark);
     self.line_count -= 1;
-    self.writeSource() catch {};
 }
 
 /// Builds the `Compilation` and brings the (empty) root file's namespace into existence, so
@@ -387,25 +323,19 @@ fn standUp(self: *Session, zig_lib: []const u8, cache_dir: []const u8) !void {
     const io = self.io;
     const arena = self.arena_instance.allocator();
 
-    const environ_map = try arena.create(std.process.Environ.Map);
-    environ_map.* = try (std.process.Environ.empty).createMap(arena);
-    const cwd_path = try std.zig.getResolvedCwd(io, arena);
-
-    self.dirs = try self.env.directories(arena, zig_lib, cache_dir, environ_map, cwd_path);
-    try self.dirs.global_cache.handle.createDirPath(io, self.source_dir);
-    const prelude = try std.fs.path.join(arena, &.{ self.source_dir, intrinsics.prelude_path });
-    try self.writeFile(prelude, intrinsics.prelude);
+    const environ_map = try Environment.environMap(arena);
+    self.dirs = try self.env.directories(arena, zig_lib, cache_dir, environ_map);
+    const repl_module_dir = try std.fs.path.join(arena, &.{ self.source_dir, repl_module_name });
+    try self.dirs.global_cache.handle.createDirPath(io, repl_module_dir);
+    const repl_module_path = try std.fs.path.join(arena, &.{ repl_module_dir, repl_module_root });
+    try self.writeFile(repl_module_path, @embedFile("prelude.zig"));
+    const root_path = try std.fs.path.join(arena, &.{ self.source_dir, root_name });
+    try self.writeFile(root_path, root_source);
     try self.writeSource();
 
-    const thread_limit: usize = @max(std.Thread.getCpuCount() catch 1, 1);
+    const thread_limit = Environment.threadLimit();
     try self.env.prepareThreads(thread_limit);
-
-    const resolved_target: Module.ResolvedTarget = .{
-        .result = std.zig.resolveTargetQueryOrFatal(io, arena, .{}),
-        .is_native_os = true,
-        .is_native_abi = true,
-        .is_explicit_dynamic_linker = false,
-    };
+    const resolved_target = self.env.resolveTarget(arena, .{});
 
     const config = try Compilation.Config.resolve(.{
         .output_mode = .Obj,
@@ -423,18 +353,36 @@ fn standUp(self: *Session, zig_lib: []const u8, cache_dir: []const u8) !void {
     self.root_mod = try Module.create(arena, .{
         .paths = .{
             .root = .{ .root = .global_cache, .sub_path = self.source_dir },
-            .root_src_path = source_name,
+            .root_src_path = root_name,
         },
         .fully_qualified_name = "root",
         .cc_argv = &.{},
         .inherited = .{
             .resolved_target = resolved_target,
             .optimize_mode = .Debug,
-            .strip = true,
+            // ? The interpreter stores the program's debug information (see `interp.debug`), so
+            // std sees an unstripped program and prints stack traces.
+            .strip = false,
+            // ? The interpreter runs the program, which Valgrind doesn't, so the program is built
+            // as `-fno-valgrind` builds one.
+            .valgrind = false,
         },
         .global = config,
         .parent = null,
     });
+    // ? A dependency inherits the root module's options, as `main.createModule` creates one.
+    const repl_mod = try Module.create(arena, .{
+        .paths = .{
+            .root = .{ .root = .global_cache, .sub_path = repl_module_dir },
+            .root_src_path = repl_module_root,
+        },
+        .fully_qualified_name = repl_module_name,
+        .cc_argv = &.{},
+        .inherited = .{},
+        .global = config,
+        .parent = self.root_mod,
+    });
+    try self.root_mod.deps.put(arena, repl_module_name, repl_mod);
 
     var create_diag: Compilation.CreateDiagnostic = undefined;
     self.comp = Compilation.create(self.gpa, arena, io, &create_diag, .{
@@ -448,61 +396,74 @@ fn standUp(self: *Session, zig_lib: []const u8, cache_dir: []const u8) !void {
         .cache_mode = .incremental,
         .environ_map = environ_map,
         .skip_linker_dependencies = true,
-    }) catch |err| std.process.fatal("failed to create compilation: {t} ({f})", .{ err, create_diag });
+    }) catch |err| {
+        std.log.err("failed to create the session's compilation: {t} ({f})", .{ err, create_diag });
+        return err;
+    };
     self.interpreter.zcu = self.comp.zcu.?;
 
-    var err_buffer: [4096]u8 = undefined;
-    var stderr = std.Io.File.stderr().writer(io, &err_buffer);
+    // ? The session's own files compile unless the REPL itself is broken, so their errors go to
+    // standard error and the session fails to start.
     try self.comp.update(.none);
-    try self.reportErrors(&stderr.interface);
+    var bundle = try self.comp.getAllErrorsAlloc();
+    defer bundle.deinit(self.gpa);
+    if (bundle.errorMessageCount() != 0) {
+        try bundle.renderToStderr(io, .{}, .auto);
+        return error.AnalysisFailed;
+    }
 
-    // ? No `@import` reaches the root file, so its root struct type is created here; after this,
-    // `update`'s changed-file pass re-scans the namespace as declarations are appended.
+    // ? No `@import` reaches the root file, so its root struct type is created here; the next
+    // update analyzes its `comptime` block, which imports the lines' file.
     const file_index = self.zcu().module_roots.get(self.root_mod).?.unwrap().?;
     var active = self.zcu().acquire();
     defer active.release();
     try active.pt.ensureFilePopulated(file_index);
 }
 
-/// Finds the declaration named `name` in the root file's public namespace, returning its `Nav`.
-fn findNav(self: *Session, name: []const u8) ?InternPool.Nav.Index {
-    const z = self.zcu();
-    const ip = &z.intern_pool;
-
-    const file_index = z.module_roots.get(self.root_mod).?.unwrap().?;
-    const root_ty = z.fileRootType(file_index);
-    assert(root_ty != .none);
-    const namespace = Type.fromInterned(root_ty).getNamespace(z).unwrap().?;
-
-    var active = z.acquire();
+/// Finds the declaration named `name` in the public namespace of the lines' file, the file the root
+/// file imports as `source_name`.
+fn findNav(self: *Session, name: []const u8) !?InternPool.Nav.Index {
+    const ip = &self.zcu().intern_pool;
+    var active = self.zcu().acquire();
     defer active.release();
-    for (z.namespacePtr(namespace).pub_decls.keys()) |nav| {
-        if (std.mem.eql(u8, ip.getNav(nav).name.toSlice(ip), name)) return nav;
-    }
-    return null;
+
+    const root_file_index = self.zcu().module_roots.get(self.root_mod).?.unwrap().?;
+    const root_file = self.zcu().fileByIndex(root_file_index);
+    const imported = active.pt.doImport(root_file, source_name) catch |err| switch (err) {
+        error.OutOfMemory => |other| return other,
+        // ? The root file imports the lines' file by this name (see `root_source`).
+        error.ModuleNotFound, error.NonZigModule, error.IllegalZigImport => unreachable,
+    };
+    try active.pt.ensureFilePopulated(imported.file);
+    const root_type: Type = .fromInterned(self.zcu().fileRootType(imported.file));
+    const namespace = root_type.getNamespace(self.zcu()).unwrap().?;
+
+    // ? A name the intern pool doesn't contain isn't any declaration's name.
+    const interned = ip.getString(name).unwrap() orelse return null;
+    const adapter: Zcu.Namespace.NameAdapter = .{ .zcu = self.zcu() };
+    return self.zcu().namespacePtr(namespace).pub_decls.getKeyAdapted(interned, adapter);
 }
 
 /// Brings `nav`'s value up to date and returns it. Fails with `error.AnalysisFail` when the
 /// declaration does not compile.
 fn resolveNav(self: *Session, nav: InternPool.Nav.Index) !Value {
-    const z = self.zcu();
-    var active = z.acquire();
+    var active = self.zcu().acquire();
     defer active.release();
     try active.pt.ensureNavValUpToDate(nav, null);
-    return z.navValue(nav);
+    return self.zcu().navValue(nav);
 }
 
 /// Returns the folded value of the declaration named `name` in the root file.
 fn resolve(self: *Session, name: []const u8) !Value {
-    const nav = self.findNav(name) orelse return error.DeclNotFound;
+    const nav = try self.findNav(name) orelse return error.DeclNotFound;
     return self.resolveNav(nav);
 }
 
 /// Interprets the body of the function declared as `name`, running it on the runtime plane. A
 /// `comptime` block takes the function's address, which references its body and every function it
-/// calls for runtime analysis (see `Sema.maybeQueueFuncBodyAnalysis`), so the update analyzes them,
-/// reports their errors to `diag`, and feeds each body to the interpreter through `air_capture_hook`.
-/// Output the body emits lands in the session sink.
+/// calls for runtime analysis (see `Sema.maybeQueueFuncBodyAnalysis`), so the update analyzes
+/// them, reports their errors to `diag`, and feeds each body to the interpreter through
+/// `air_capture_hook`. Output the body emits lands in the session sink.
 pub fn run(self: *Session, name: []const u8, diag: *std.Io.Writer) !void {
     try self.ensureLineFree(diag);
     const reference = try std.fmt.allocPrint(self.gpa, "comptime {{ _ = &{s}; }}\n", .{name});
@@ -514,7 +475,11 @@ pub fn run(self: *Session, name: []const u8, diag: *std.Io.Writer) !void {
     self.activate();
     var guard = self.zcu().acquire();
     defer guard.release();
-    _ = try self.interpreter.run(guard.pt, func, &.{});
+    _ = self.interpreter.run(guard.pt, func, &.{}) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        try self.reportRunFailure(err, diag);
+        return err;
+    };
 }
 
 /// Renders the pending compilation errors to `diag`. Returns `error.AnalysisFailed` when any were
@@ -532,9 +497,10 @@ fn writeSource(self: *Session) !void {
     try self.writeFile(self.source_path, self.source.items);
 }
 
-/// Writes `bytes` to `sub_path` in the global cache directory, replacing what it held.
+/// Writes `bytes` to `sub_path` in the global cache directory, replacing its contents.
 fn writeFile(self: *Session, sub_path: []const u8, bytes: []const u8) !void {
-    var file = try self.dirs.global_cache.handle.createFile(self.io, sub_path, .{ .truncate = true });
+    const cache = self.dirs.global_cache.handle;
+    var file = try cache.createFile(self.io, sub_path, .{ .truncate = true });
     defer file.close(self.io);
 
     var buffer: [256]u8 = undefined;

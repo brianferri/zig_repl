@@ -5,7 +5,7 @@
 const std = @import("std");
 const assert = std.debug.assert;
 
-const InputShape = @import("front/InputShape.zig");
+const InputShape = @import("front.zig").InputShape;
 const Session = @import("Session.zig");
 const compiler = @import("compiler");
 
@@ -13,21 +13,25 @@ const Value = compiler.Value;
 
 /// Evaluates `input` and returns its value, or null for a declaration (which only binds a name).
 /// What the line printed while it ran (`std.debug.print`) is written to `diag` first, so it comes
-/// before the value the caller renders. Analysis errors, and an input nested deeper than
-/// `InputShape.max_nesting_depth`, are rendered to `diag` and reported as null so the prompt keeps
-/// going; host errors (OOM, writer) stay fatal.
+/// before the value the caller renders. A rejected line, by the compiler or a run that stops, or an
+/// input nested deeper than `InputShape.nesting_depth_max`, fails with `error.AnalysisFailed`, its
+/// reason rendered to `diag`, and the session goes on as before the line.
 pub fn report(session: *Session, input: []const u8, diag: *std.Io.Writer) !?Value {
     assert(input.len > 0);
-    assert(input.len <= InputShape.max_input_bytes);
+    assert(input.len <= InputShape.input_bytes_max);
 
     if (try InputShape.exceedsNestingDepth(session.gpa, input)) {
-        try diag.print("input nests too deeply (max depth {d})\n", .{InputShape.max_nesting_depth});
-        return null;
+        try diag.print("input {s}\n", .{InputShape.nesting_depth_exceeded});
+        return error.AnalysisFailed;
     }
 
     const value = reportInput(session, input, diag) catch |err| switch (err) {
-        error.AnalysisFailed => null,
+        error.AnalysisFailed => {
+            try session.takeOutput(diag);
+            return err;
+        },
         else => {
+            // ? The host error is the one reported; output that fails to write after it is lost.
             session.takeOutput(diag) catch {};
             return err;
         },

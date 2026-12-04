@@ -39,10 +39,8 @@ pub fn compile(
         defer arena_instance.deinit();
         const arena = arena_instance.allocator();
 
-        const environ_map = try arena.create(std.process.Environ.Map);
-        environ_map.* = try (std.process.Environ.empty).createMap(arena);
-        const cwd_path = try std.zig.getResolvedCwd(io, arena);
-        var dirs = try env.directories(arena, zig_lib, cache_dir, environ_map, cwd_path);
+        const environ_map = try Environment.environMap(arena);
+        var dirs = try env.directories(arena, zig_lib, cache_dir, environ_map);
         defer env.closeDirectories(&dirs);
 
         try dirs.global_cache.handle.createDirPath(io, source_dir);
@@ -94,22 +92,13 @@ pub fn compileFile(
     defer arena_instance.deinit();
     const arena = arena_instance.allocator();
 
-    const environ_map = try arena.create(std.process.Environ.Map);
-    environ_map.* = try (std.process.Environ.empty).createMap(arena);
-    const cwd_path = try std.zig.getResolvedCwd(io, arena);
-
-    var dirs = try env.directories(arena, zig_lib, cache_dir, environ_map, cwd_path);
+    const environ_map = try Environment.environMap(arena);
+    var dirs = try env.directories(arena, zig_lib, cache_dir, environ_map);
     defer env.closeDirectories(&dirs);
 
-    const thread_limit: usize = @max(std.Thread.getCpuCount() catch 1, 1);
+    const thread_limit = Environment.threadLimit();
     try env.prepareThreads(thread_limit);
-
-    const resolved_target: Module.ResolvedTarget = .{
-        .result = std.zig.resolveTargetQueryOrFatal(io, arena, target_query),
-        .is_native_os = false,
-        .is_native_abi = false,
-        .is_explicit_dynamic_linker = false,
-    };
+    const resolved_target = env.resolveTarget(arena, target_query);
 
     const config = try Compilation.Config.resolve(.{
         .output_mode = output_mode,

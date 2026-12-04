@@ -1,138 +1,119 @@
-//! Written beside every session's source as its own file, which the session's root file imports. It
-//! declares the write intrinsic the host services and an `Io` whose stderr writes funnel, byte by
-//! byte, through that intrinsic, which the root file re-exports as `std.Options.debug_io` so
-//! `std.debug.print` reaches the session sink. The `Io` runs on the runtime plane, under the
-//! interpreter: std's print machinery buffers and locks in ways comptime folding cannot carry.
+//! The `repl` module of every session: what the interpreter provides the program, which the
+//! session's root file imports as `@import("repl")`.
 
-/// The ABI symbol for the write intrinsic: the host interns and matches it, the `extern` below
-/// declares it. One name the dispatch derives from, kept beside the declaration it must match.
-pub const write_byte_symbol = "__repl_write_byte";
+/// The program's debug information, which the root file re-exports where `std.debug.SelfInfo`
+/// reads it. The interpreter runs the program, so it alone knows the function and source location
+/// each code address belongs to, and the program asks it through `resolveAddress`. Unwinding walks
+/// the frame records the interpreter pushes on the program's stack (see `std.debug.StackIterator`).
+pub const debug = struct {
+    pub const SelfInfo = struct {
+        /// Holds the description `getModuleName` returns a module's name from, until its next call,
+        /// in memory from `std.debug.getDebugInfoAllocator`, as std's own `SelfInfo` stores its
+        /// modules' names.
+        module_text: std.ArrayList(u8) = .empty,
 
-pub extern fn __repl_write_byte(fd: i64, byte: u8) void;
+        const std = @import("std");
 
-pub const std_options_debug_io = struct {
-    const std = @import("std");
-    const Io = std.Io;
+        pub const init: SelfInfo = .{};
+        pub const can_unwind = false;
 
-    const stderr_file: Io.File = .{
-        .handle = 2,
-        .flags = .{ .nonblocking = false },
-    };
+        pub fn deinit(si: *SelfInfo, io: std.Io) void {
+            _ = io;
+            si.module_text.deinit(std.debug.getDebugInfoAllocator());
+        }
 
-    var writer_storage: Io.File.Writer = undefined;
+        pub fn getSymbols(
+            si: *SelfInfo,
+            io: std.Io,
+            symbol_allocator: std.mem.Allocator,
+            text_arena: std.mem.Allocator,
+            address: usize,
+            include_inline_callers: bool,
+            symbols: *std.ArrayList(std.debug.Symbol),
+        ) std.debug.SelfInfoError!void {
+            _ = si;
+            _ = io;
+            _ = include_inline_callers;
 
-    fn emit(bytes: []const u8) void {
-        for (bytes) |b| __repl_write_byte(2, b);
-    }
-
-    fn writeVec(
-        header: []const u8,
-        data: []const []const u8,
-        splat: usize,
-    ) usize {
-        var n: usize = 0;
-
-        emit(header);
-
-        n += header.len;
-        if (data.len > 0) {
-            for (data[0 .. data.len - 1]) |bytes| {
-                emit(bytes);
-                n += bytes.len;
+            var location: Location = undefined;
+            var text = try text_arena.alloc(u8, 256);
+            if (!resolveAddress(address, text.ptr, text.len, &location)) {
+                return error.MissingDebugInfo;
+            }
+            const text_len = location.name_len + location.module_len + location.file_len;
+            if (text_len > text.len) {
+                text = try text_arena.alloc(u8, text_len);
+                if (!resolveAddress(address, text.ptr, text.len, &location)) {
+                    return error.MissingDebugInfo;
+                }
             }
 
-            const last = data[data.len - 1];
-            var i: usize = 0;
-            while (i < splat) : (i += 1) emit(last);
-            n += last.len * splat;
+            const name = text[0..location.name_len];
+            const module_name = text[name.len..][0..location.module_len];
+            const file_name = text[name.len + module_name.len ..][0..location.file_len];
+            try symbols.append(symbol_allocator, .{
+                .name = name,
+                .compile_unit_name = if (module_name.len == 0) null else module_name,
+                .source_location = if (location.line == 0) null else .{
+                    .line = location.line,
+                    .column = location.column,
+                    .file_name = file_name,
+                },
+            });
         }
-        return n;
-    }
 
-    fn operate(_: ?*anyopaque, op: Io.Operation) Io.Cancelable!Io.Operation.Result {
-        switch (op) {
-            .file_write_streaming => |o| return .{
-                .file_write_streaming = writeVec(o.header, o.data, o.splat),
-            },
-            else => return Io.failing.vtable.operate(null, op),
+        pub fn getModuleName(
+            si: *SelfInfo,
+            io: std.Io,
+            address: usize,
+        ) std.debug.SelfInfoError![]const u8 {
+            _ = io;
+            const gpa = std.debug.getDebugInfoAllocator();
+
+            var location: Location = undefined;
+            try si.module_text.ensureTotalCapacity(gpa, 256);
+            var text = si.module_text.allocatedSlice();
+            if (!resolveAddress(address, text.ptr, text.len, &location)) {
+                return error.MissingDebugInfo;
+            }
+            const text_len = location.name_len + location.module_len + location.file_len;
+            if (text_len > text.len) {
+                try si.module_text.ensureTotalCapacity(gpa, text_len);
+                text = si.module_text.allocatedSlice();
+                if (!resolveAddress(address, text.ptr, text.len, &location)) {
+                    return error.MissingDebugInfo;
+                }
+            }
+            if (location.module_len == 0) return error.MissingDebugInfo;
+            return text[location.name_len..][0..location.module_len];
         }
-    }
 
-    fn lockStderr(_: ?*anyopaque, _: ?Io.Terminal.Mode) Io.Cancelable!Io.LockedStderr {
-        writer_storage = Io.File.Writer.initStreaming(stderr_file, io, &.{});
-        return .{
-            .file_writer = &writer_storage,
-            .terminal_mode = .no_color,
-        };
-    }
-
-    fn unlockStderr(_: ?*anyopaque) void {
-        writer_storage.interface.flush() catch {};
-    }
-
-    fn swapCancelProtection(_: ?*anyopaque, _: Io.CancelProtection) Io.CancelProtection {
-        return .unblocked;
-    }
-
-    const vtable: Io.VTable = blk: {
-        var v = Io.failing.vtable.*;
-        v.lockStderr = lockStderr;
-        v.unlockStderr = unlockStderr;
-        v.operate = operate;
-        v.swapCancelProtection = swapCancelProtection;
-        break :blk v;
+        pub fn getModuleSlide(
+            si: *SelfInfo,
+            io: std.Io,
+            address: usize,
+        ) std.debug.SelfInfoError!usize {
+            _ = si;
+            _ = io;
+            _ = address;
+            return 0;
+        }
     };
 
-    const io: Io = .{
-        .userdata = null,
-        .vtable = &vtable,
-    };
-}.io;
+    /// The interpreter's description of the code address `address` (see `interp.debug`).
+    extern "interpreter" fn resolveAddress(
+        address: usize,
+        text: [*]u8,
+        text_len: usize,
+        location: *Location,
+    ) bool;
 
-/// The ABI symbols for the page intrinsics, which map and unmap the blocks of the session's page
-/// allocator (see `os`).
-pub const page_map_symbol = "__repl_page_map";
-pub const page_unmap_symbol = "__repl_page_unmap";
-
-pub extern fn __repl_page_map(len: usize, alignment: usize) ?[*]u8;
-pub extern fn __repl_page_unmap(memory: [*]u8, len: usize) void;
-
-/// The session's page allocator, which the root file re-exports where `std.heap.page_allocator`
-/// reads it. Each allocation is a block of the interpreter's memory, mapped and unmapped through the
-/// page intrinsics. A block keeps its size, so a buffer that grows moves to a new block (see
-/// `std.mem.Allocator.noResize`).
-pub const os = struct {
-    pub const heap = struct {
-        pub const page_allocator: Allocator = .{ .ptr = undefined, .vtable = &vtable };
-
-        const Allocator = @import("std").mem.Allocator;
-        const Alignment = @import("std").mem.Alignment;
-
-        const vtable: Allocator.VTable = .{
-            .alloc = alloc,
-            .resize = Allocator.noResize,
-            .remap = Allocator.noRemap,
-            .free = free,
-        };
-
-        fn alloc(_: *anyopaque, len: usize, alignment: Alignment, _: usize) ?[*]u8 {
-            return __repl_page_map(len, alignment.toByteUnits());
-        }
-
-        fn free(_: *anyopaque, memory: []u8, _: Alignment, _: usize) void {
-            __repl_page_unmap(memory.ptr, memory.len);
-        }
+    /// The interpreter's `debug.Location`.
+    const Location = extern struct {
+        name_len: usize,
+        module_len: usize,
+        file_len: usize,
+        line: u32,
+        column: u32,
     };
 };
-
-/// The session's panic handler, which the root file re-exports where `std.lang.panic` reads it (see
-/// the language reference's "Panic Handler"). `std.debug.FullPanic` keeps the formatted safety
-/// panics; the message reaches the session sink through `std_options_debug_io`, and `@trap` then
-/// stops the run, which has no process to exit.
-pub const panic = @import("std").debug.FullPanic(struct {
-    fn panic(message: []const u8, first_trace_addr: ?usize) noreturn {
-        _ = first_trace_addr;
-        @import("std").debug.print("panic: {s}\n", .{message});
-        @trap();
-    }
-}.panic);

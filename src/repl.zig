@@ -4,9 +4,7 @@
 pub const Session = @import("repl/Session.zig");
 pub const eval = @import("repl/eval.zig");
 pub const explore = @import("repl/explore.zig");
-/// Classifies an input as declarations, an expression, or declarations followed by an expression.
-pub const InputShape = @import("repl/front/InputShape.zig");
-pub const ZirWalk = @import("repl/front/ZirWalk.zig");
+pub const front = @import("repl/front.zig");
 /// Compiles a standalone program through the self-hosted backend, so a frontend can run it or
 /// record its lowering. The emit target is a runtime argument, so one build serves every target.
 pub const codegen = @import("repl/codegen.zig");
@@ -19,13 +17,13 @@ test {
     _ = @import("repl/Session.zig");
     _ = @import("repl/eval.zig");
     _ = @import("repl/explore.zig");
-    _ = @import("repl/front/InputShape.zig");
+    _ = @import("repl/front.zig");
     _ = @import("repl/render/Value.zig");
 
     _ = @import("repl/codegen_test.zig");
     _ = @import("repl/lowering_test.zig");
-    _ = @import("repl/intrinsics_test.zig");
+    _ = @import("repl/session_test.zig");
     _ = @import("repl/interp_test.zig");
-    _ = @import("repl/compliance/root.zig");
-    _ = @import("repl/prelude_test.zig");
+    _ = @import("repl/interp/os_test.zig");
+    _ = @import("repl/compliance.zig");
 }

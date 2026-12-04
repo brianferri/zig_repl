@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const Session = @import("Session.zig");
 const eval = @import("eval.zig");
 const build_options = @import("build_options");
@@ -8,23 +9,28 @@ fn sessionNew(source_dir: []const u8) !*Session {
     return Session.init(std.heap.smp_allocator, zig_lib, build_options.cache_dir, source_dir);
 }
 
-// A direct call to the output intrinsic runs on the runtime plane, reaches the session's handler,
-// and lands in the sink the REPL reads back as the line's output.
-test "a write-byte intrinsic reaches the handler and fills the session sink" {
+test "a line's standard output and standard error land in the session's output" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
     const session = try sessionNew("repl_session");
     defer session.deinit();
 
     var diag_buf: [4096]u8 = undefined;
     var diag = std.Io.Writer.fixed(&diag_buf);
-    _ = session.evalExpr(
-        "blk: { __repl_write_byte(2, 72); __repl_write_byte(2, 105); break :blk @as(u8, 0); }",
-        &diag,
-    ) catch |err| {
+    const input =
+        \\blk: {
+        \\    const linux = @import("std").os.linux;
+        \\    _ = linux.write(1, "Hi", 2);
+        \\    _ = linux.write(2, "!", 1);
+        \\    break :blk @as(u8, 0);
+        \\}
+    ;
+    _ = session.evalExpr(input, &diag) catch |err| {
         std.debug.print("eval failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
         return err;
     };
 
-    try std.testing.expectEqualStrings("Hi", session.sink.buffered());
+    try std.testing.expectEqualStrings("Hi!", session.sink.buffered());
 }
 
 test "report writes what a line prints before returning its value" {
@@ -74,13 +80,22 @@ test "a run the interpreter can't finish leaves the session as it was" {
     const lines = session.line_count;
     const source_len = session.source.items.len;
 
-    const failed = try eval.report(session, "blk: { repl_absent(); break :blk @as(u8, 1); }", &diag.writer);
-    try std.testing.expectEqual(null, failed);
-    try std.testing.expect(std.mem.indexOf(u8, diag.written(), "UnhandledExtern") != null);
+    const failed = eval.report(
+        session,
+        "blk: { repl_absent(); break :blk @as(u8, 1); }",
+        &diag.writer,
+    );
+    try std.testing.expectError(error.AnalysisFailed, failed);
+    const stop = "the operating system doesn't provide the function `repl_absent`";
+    try std.testing.expect(std.mem.indexOf(u8, diag.written(), stop) != null);
     try std.testing.expectEqual(lines, session.line_count);
     try std.testing.expectEqual(source_len, session.source.items.len);
 
-    const value = try eval.report(session, "@as(u8, 2) + 3", &diag.writer) orelse return error.NoValue;
+    const value = try eval.report(
+        session,
+        "@as(u8, 2) + 3",
+        &diag.writer,
+    ) orelse return error.NoValue;
     try std.testing.expectEqual(5, value.toUnsignedInt(session.zcu()));
 }
 
@@ -96,11 +111,11 @@ test "a full session reports it in place of evaluating" {
 
     var diag: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer diag.deinit();
-    try std.testing.expectEqual(null, try eval.report(session, "1 + 1", &diag.writer));
+    try std.testing.expectError(error.AnalysisFailed, eval.report(session, "1 + 1", &diag.writer));
     try std.testing.expect(std.mem.indexOf(u8, diag.written(), "the session is full") != null);
 }
 
-test "two live sessions keep their own declarations, and reset drops them" {
+test "two live sessions each have their own declarations, and reset drops them" {
     const first = try sessionNew("repl_session");
     defer first.deinit();
     const second = try sessionNew("repl_session_second");
