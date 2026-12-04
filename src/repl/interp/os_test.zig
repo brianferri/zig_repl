@@ -253,6 +253,21 @@ test "@breakpoint ends the process with SIGTRAP when it isn't being debugged" {
     );
 }
 
+test "unbounded recursion overflows the stack and ends the process with SIGSEGV" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    try compliance.expectDiagnostic(
+        a,
+        &.{
+            "var n: u64 = 0;",
+            "fn deeper(depth: u64) u64 { var local: [64]u8 = undefined; " ++
+                "local[0] = @truncate(depth); return deeper(depth + local[0]) + 1; }",
+            "deeper(n)",
+        },
+        "the program was terminated by signal 11 (SIGSEGV)",
+    );
+}
+
 test "a signal the program raises runs the handler it installed" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
 

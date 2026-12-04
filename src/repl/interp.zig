@@ -1,7 +1,12 @@
 //! A tree-walking interpreter over the real compiler's `Air`. The frontend analyzes a runtime body
-//! to `Air` and `air_capture_hook` hands it here; `run` walks the main block, recursing into Zig
-//! callees through the captured-body map. Running on the runtime plane gives side effects, which
+//! to `Air` and `air_capture_hook` hands it here; `run` walks the main block, and the Zig callees
+//! it reaches through the captured-body map. Running on the runtime plane gives side effects, which
 //! reach the operating system the interpreter presents (see `os`).
+//!
+//! A call doesn't recurse on the interpreter's own stack: each running call stores its frame and
+//! the bodies it is inside in the run's arena, and one loop steps the innermost (see `runFunc`).
+//! The program's stack, whose size the target sets, bounds how deep calls nest, as it bounds
+//! compiled code's.
 //!
 //! Every value is bytes, laid out as the target lays it out (see `layout`), and memory is the
 //! interpreter's own (see `Memory`): pointers carry the allocation they point into, and every
@@ -25,6 +30,7 @@ const Index = compiler.InternPool.Index;
 const PerThread = compiler.Zcu.PerThread;
 const Bytes = Memory.Bytes;
 const Pointer = Memory.Pointer;
+const assert = std.debug.assert;
 
 /// The interpreter the capture hook feeds. A session points this at its own instance before
 /// analysis.
@@ -34,8 +40,8 @@ pub var active: ?*Interpreter = null;
 /// sizes the trace of a function that starts its own.
 const error_return_trace_address_count = 32;
 
-/// Named so the mutually recursive walk (`runFunc` -> `airCall` -> `runFunc`) has a fixed set:
-/// an inferred set can't close a cycle.
+/// Named so the walk's mutually recursive helpers, such as a safety check's panic call
+/// (`safetyPanic` -> `runFunc`), have a fixed set: an inferred set can't close a cycle.
 pub const Error = compiler.Zcu.CompileError || os.Error || error{
     AnalysisFail,
     BodyNotCaptured,
@@ -51,14 +57,33 @@ pub const Error = compiler.Zcu.CompileError || os.Error || error{
     IllegalBehavior,
 };
 
-/// How a body exited: a value to the function's caller, a branch to an enclosing block carrying
-/// that block's result, a jump back to the start of an enclosing loop, or a dispatch back to an
-/// enclosing `loop_switch_br` carrying its next operand.
+/// Why the innermost running body stopped: a value to the function's caller, a branch to an
+/// enclosing block carrying that block's result, a jump back to the start of an enclosing loop, a
+/// dispatch back to an enclosing `loop_switch_br` carrying its next operand, a call to a Zig
+/// function, a nested body to enter, or the body a noreturn branch continues with in place of the
+/// rest of the running one (see `runFunc`).
 const Flow = union(enum) {
     @"return": Bytes,
     br: struct { block: Air.Inst.Index, value: Bytes },
     repeat: Air.Inst.Index,
     dispatch: struct { block: Air.Inst.Index, value: Bytes },
+    call: struct { func: Index, args: []const Bytes },
+    enter: RunningBody,
+    branch: []const Air.Inst.Index,
+};
+
+/// A body a call is inside, and the position of its next instruction. Entries nest as the bodies
+/// do, the call's main body first; a branch, repeat or dispatch names the instruction that opened
+/// the entry it leaves.
+const RunningBody = struct {
+    kind: union(enum) {
+        main,
+        block: Air.Inst.Index,
+        loop: Air.Inst.Index,
+        loop_switch: Air.Inst.Index,
+    },
+    body: []const Air.Inst.Index,
+    position: u32 = 0,
 };
 
 /// Installs the body-capture hook, and the explorer's codegen hooks, which record only while a
@@ -148,8 +173,16 @@ pub const Interpreter = struct {
     /// One running call.
     const Call = struct {
         func: Index,
+        air: *const Air,
+        liveness: *const Air.Liveness,
         frame: []Bytes,
         args: []const Bytes,
+        /// How many of `args` the body's `arg` instructions have taken.
+        args_taken: u32 = 0,
+        /// The bodies the call is inside, innermost last.
+        bodies: std.ArrayList(RunningBody) = .empty,
+        /// The caller's error return trace, which the line's is reset to when the call returns.
+        caller_err_return_trace: ?Pointer,
         /// The locals the call's `alloc`s made, freed when it returns.
         locals: std.ArrayList(Memory.Allocation.Id) = .empty,
         /// The call that made this one, null for the first.
@@ -347,13 +380,76 @@ pub const Interpreter = struct {
     }
 
     /// Runs `func` as a call the innermost running call makes, at the instruction it is running,
-    /// or as the first call when none is running.
+    /// or as the first call when none is running, and returns its result. The calls it makes run
+    /// in the same loop: a call stops its caller's body, and its return stores the result as the
+    /// caller's call instruction's and resumes the caller after it.
     fn runFunc(self: *Interpreter, pt: PerThread, func: Index, args: []const Bytes) Error!Bytes {
+        const line = self.line.?;
+        const depth_base = line.depth;
+        errdefer while (line.depth > depth_base) self.leaveCall(pt);
+
+        try self.enterCall(pt, func, args);
+        while (true) {
+            const call = line.call.?;
+            switch (try self.runBody(pt, call)) {
+                .call => |callee| try self.enterCall(pt, callee.func, callee.args),
+                .enter => |running_body| {
+                    try call.bodies.append(self.arena.allocator(), running_body);
+                },
+                .branch => |body| {
+                    const innermost = &call.bodies.items[call.bodies.items.len - 1];
+                    innermost.body = body;
+                    innermost.position = 0;
+                },
+                .br => |br| {
+                    const target = try bodyOpenedBy(call, br.block);
+                    switch (target.kind) {
+                        .block, .loop => {},
+                        .main, .loop_switch => return error.MalformedAir,
+                    }
+                    call.frame[@backingInt(br.block)] = br.value;
+                    _ = call.bodies.pop();
+                },
+                .repeat => |loop_inst| {
+                    const target = try bodyOpenedBy(call, loop_inst);
+                    if (target.kind != .loop) return error.MalformedAir;
+                    // ? A noreturn branch may have replaced the loop's body (see `Flow`).
+                    target.body = call.air.unwrapBlock(loop_inst).body;
+                    target.position = 0;
+                },
+                .dispatch => |dispatch| {
+                    const target = try bodyOpenedBy(call, dispatch.block);
+                    if (target.kind != .loop_switch) return error.MalformedAir;
+                    const sw = call.air.unwrapSwitch(dispatch.block);
+                    const operand_ty = call.air.typeOf(sw.operand, &pt.zcu.intern_pool);
+                    const operand =
+                        try layout.readScalar(self.context(pt), operand_ty, dispatch.value, 0);
+                    target.body = try self.switchCase(pt, call.air, sw, operand, call.frame);
+                    target.position = 0;
+                },
+                .@"return" => |value| {
+                    // ? The first function's locals stay until its result is read back (see
+                    // `run`), so they move to the line's.
+                    if (line.depth == 1) {
+                        try line.line_locals.appendSlice(self.arena.allocator(), call.locals.items);
+                        call.locals.clearRetainingCapacity();
+                    }
+                    self.leaveCall(pt);
+                    if (line.depth == depth_base) return value;
+                    const caller = line.call.?;
+                    caller.frame[@backingInt(caller.inst)] = value;
+                },
+            }
+        }
+    }
+
+    /// Starts `func` as a call the innermost running call makes, at the instruction it is running,
+    /// or as the first call when none is running, and makes it the innermost.
+    fn enterCall(self: *Interpreter, pt: PerThread, func: Index, args: []const Bytes) Error!void {
         const body = self.bodies.getPtr(func) orelse return error.BodyNotCaptured;
         const air = &body.air;
         const line = self.line.?;
-        const caller_err_return_trace = line.err_return_trace;
-        defer line.err_return_trace = caller_err_return_trace;
+        const arena = self.arena.allocator();
 
         // ? A return address is the address of the instruction after the call, as a backend's
         // call instruction pushes it; a stack trace subtracts one to name the call.
@@ -361,42 +457,53 @@ pub const Interpreter = struct {
             try self.codeAddress(pt, caller.func, caller.inst) + 1
         else
             0;
-        var call: Call = .{
+        const call = try arena.create(Call);
+        call.* = .{
             .func = func,
-            .frame = try self.arena.allocator().alloc(Bytes, air.instructions.len),
+            .air = air,
+            .liveness = &body.liveness,
+            .frame = try arena.alloc(Bytes, air.instructions.len),
             .args = args,
+            .caller_err_return_trace = line.err_return_trace,
             .caller = line.call,
             .inst = undefined,
             .return_address = return_address,
             .frame_address = undefined,
         };
-        call.frame_address = try self.pushFrame(pt, &call);
-        line.call = &call;
-        defer {
-            line.call = call.caller;
-            line.stack_pointer = call.frame_address + 2 * layout.pointerSize(pt.zcu);
-        }
+        try call.bodies.append(arena, .{ .kind = .main, .body = air.getMainBody() });
+        call.frame_address = try self.pushFrame(pt, call);
 
+        line.call = call;
         line.depth += 1;
-        defer line.depth -= 1;
-        const flow = self.runBody(pt, air, &body.liveness, air.getMainBody(), &call) catch |err| {
-            for (call.locals.items) |id| self.memory.free(id);
-            return err;
-        };
+    }
 
-        // ? The first function's locals stay until its result is read back (see `run`), so they
-        // move to the line's.
-        if (line.depth == 1) {
-            line.line_locals.appendSlice(self.arena.allocator(), call.locals.items) catch |err| {
-                for (call.locals.items) |id| self.memory.free(id);
-                return err;
+    /// Ends the innermost call: frees its locals, and gives the caller back its stack pointer and
+    /// error return trace.
+    fn leaveCall(self: *Interpreter, pt: PerThread) void {
+        const line = self.line.?;
+        const call = line.call.?;
+        assert(line.depth > 0);
+
+        for (call.locals.items) |id| self.memory.free(id);
+        line.call = call.caller;
+        line.stack_pointer = call.frame_address + 2 * layout.pointerSize(pt.zcu);
+        line.err_return_trace = call.caller_err_return_trace;
+        line.depth -= 1;
+    }
+
+    /// Leaves the bodies `call` is inside within the one the instruction `inst` opened, and returns
+    /// that body, now the innermost.
+    fn bodyOpenedBy(call: *Call, inst: Air.Inst.Index) Error!*RunningBody {
+        while (call.bodies.items.len > 0) {
+            const innermost = &call.bodies.items[call.bodies.items.len - 1];
+            const opener = switch (innermost.kind) {
+                .main => return error.MalformedAir,
+                .block, .loop, .loop_switch => |opener| opener,
             };
-        } else for (call.locals.items) |id| self.memory.free(id);
-
-        return switch (flow) {
-            .@"return" => |value| value,
-            .br, .repeat, .dispatch => error.MalformedAir,
-        };
+            if (opener == inst) return innermost;
+            _ = call.bodies.pop();
+        }
+        return error.MalformedAir;
     }
 
     /// The program's stack, made on first use, aligned as the target's ABI aligns it.
@@ -443,23 +550,22 @@ pub const Interpreter = struct {
         return self.memory.get(id).address + @backingInt(inst);
     }
 
-    /// Runs `body` an instruction at a time until an instruction leaves it (see `Flow`), storing
-    /// each instruction's result in the call's frame at the instruction's index. Each instruction
-    /// runs in a function of its own, as a backend generates each (see `codegen.c.genBodyInner`).
-    fn runBody(
-        self: *Interpreter,
-        pt: PerThread,
-        air: *const Air,
-        liveness: *const Air.Liveness,
-        body: []const Air.Inst.Index,
-        call: *Call,
-    ) Error!Flow {
+    /// Runs `call`'s innermost body an instruction at a time from its position until an
+    /// instruction stops it (see `Flow`), storing each instruction's result in the call's frame at
+    /// the instruction's index. The position moves past each instruction as it starts, so the body
+    /// resumes after an instruction that stopped it. Each instruction runs in a function of its
+    /// own, as a backend generates each (see `codegen.c.genBodyInner`).
+    fn runBody(self: *Interpreter, pt: PerThread, call: *Call) Error!Flow {
         const ip = &pt.zcu.intern_pool;
+        const air = call.air;
+        const liveness = call.liveness;
         const tags = air.instructions.items(.tag);
         const datas = air.instructions.items(.data);
         const frame = call.frame;
-        var next_arg: usize = 0;
-        for (body) |inst| {
+        const running = &call.bodies.items[call.bodies.items.len - 1];
+        while (running.position < running.body.len) {
+            const inst = running.body[running.position];
+            running.position += 1;
             const data = datas[@backingInt(inst)];
             call.inst = inst;
             // * Sema rewrites the allocs and stores of a comptime-resolved local into dead
@@ -470,8 +576,8 @@ pub const Interpreter = struct {
 
             frame[@backingInt(inst)] = switch (tags[@backingInt(inst)]) {
                 .arg => arg: {
-                    defer next_arg += 1;
-                    break :arg call.args[next_arg];
+                    defer call.args_taken += 1;
+                    break :arg call.args[call.args_taken];
                 },
                 .set_err_return_trace => {
                     self.line.?.err_return_trace = try self.pointer(pt, data.un_op, frame);
@@ -483,7 +589,10 @@ pub const Interpreter = struct {
                 .call_always_tail,
                 .call_never_tail,
                 .call_never_inline,
-                => try self.airCall(pt, air, inst, frame),
+                => {
+                    if (try self.airCall(pt, air, inst, frame)) |flow| return flow;
+                    continue;
+                },
                 .alloc, .ret_ptr => try self.pointerBytes(pt, try self.allocate(pt, data.ty, call)),
                 .store,
                 .store_safe,
@@ -554,11 +663,11 @@ pub const Interpreter = struct {
                 .is_non_err_ptr,
                 => |tag| try self.airIsErr(pt, air, inst, frame, tag),
                 .@"try", .try_cold => {
-                    if (try self.airTry(pt, air, liveness, inst, call)) |flow| return flow;
+                    if (try self.airTry(pt, air, inst, call)) |flow| return flow;
                     continue;
                 },
                 .try_ptr, .try_ptr_cold => {
-                    if (try self.airTryPtr(pt, air, liveness, inst, call)) |flow| return flow;
+                    if (try self.airTryPtr(pt, air, inst, call)) |flow| return flow;
                     continue;
                 },
                 .unwrap_errunion_payload => try self.airUnwrapErrUnionPayload(pt, air, inst, frame),
@@ -665,19 +774,9 @@ pub const Interpreter = struct {
                 .trap => return os.fault(self.osContext(), .trap),
                 .breakpoint => return os.fault(self.osContext(), .breakpoint),
                 .unreach => return error.IllegalBehavior,
-                .block => {
-                    if (try self.airBlock(pt, air, liveness, inst, call)) |flow| return flow;
-                    continue;
-                },
-                .dbg_inline_block => {
-                    const block_exit = try self.airDbgInlineBlock(pt, air, liveness, inst, call);
-                    if (block_exit) |flow| return flow;
-                    continue;
-                },
-                .loop => {
-                    if (try self.airLoop(pt, air, liveness, inst, call)) |flow| return flow;
-                    continue;
-                },
+                .block => return airBlock(air, inst),
+                .dbg_inline_block => return airDbgInlineBlock(air, inst),
+                .loop => return airLoop(air, inst),
                 .repeat => return .{ .repeat = data.repeat.loop_inst },
                 inline .cmp_lt,
                 .cmp_lt_optimized,
@@ -693,9 +792,9 @@ pub const Interpreter = struct {
                 .cmp_neq_optimized,
                 => |tag| try self.airCmpOp(pt, air, inst, frame, comptime tag.toCmpOp().?),
                 .cmp_vector, .cmp_vector_optimized => try self.airCmpVector(pt, air, inst, frame),
-                .cond_br => return self.airCondBr(pt, air, liveness, inst, call),
-                .switch_br => return self.airSwitchBr(pt, air, liveness, inst, call),
-                .loop_switch_br => return self.airLoopSwitchBr(pt, air, liveness, inst, call),
+                .cond_br => return self.airCondBr(pt, air, inst, frame),
+                .switch_br => return self.airSwitchBr(pt, air, inst, frame),
+                .loop_switch_br => return self.airLoopSwitchBr(pt, air, inst, frame),
                 .switch_dispatch => return self.airSwitchDispatch(pt, air, inst, frame),
                 .br => return self.airBr(pt, air, inst, frame),
                 .ret, .ret_safe => return self.airRet(pt, air, inst, frame),
@@ -1220,13 +1319,12 @@ pub const Interpreter = struct {
         return self.encode(pt, .makeBool((error_value != 0) == want_err));
     }
 
-    /// Runs the error branch when the error union is an error, returning how it leaves the
-    /// body; otherwise stores the payload in the frame and returns null.
+    /// Continues with the error branch, which is noreturn, when the error union is an error;
+    /// otherwise stores the payload in the frame and returns null.
     fn airTry(
         self: *Interpreter,
         pt: PerThread,
         air: *const Air,
-        liveness: *const Air.Liveness,
         inst: Air.Inst.Index,
         call: *Call,
     ) Error!?Flow {
@@ -1234,7 +1332,7 @@ pub const Interpreter = struct {
         const eu_ty = air.typeOf(unwrapped.error_union, &pt.zcu.intern_pool);
         const eu = try self.operandBytes(pt, unwrapped.error_union, call.frame);
         const error_value = try self.errorValue(pt, eu_ty, eu) orelse return error.IllegalBehavior;
-        if (error_value != 0) return try self.runBody(pt, air, liveness, unwrapped.else_body, call);
+        if (error_value != 0) return .{ .branch = unwrapped.else_body };
         call.frame[@backingInt(inst)] = try self.payloadOfErrorUnion(pt, eu_ty, eu);
         return null;
     }
@@ -1244,7 +1342,6 @@ pub const Interpreter = struct {
         self: *Interpreter,
         pt: PerThread,
         air: *const Air,
-        liveness: *const Air.Liveness,
         inst: Air.Inst.Index,
         call: *Call,
     ) Error!?Flow {
@@ -1255,7 +1352,7 @@ pub const Interpreter = struct {
         const eu_ptr = try self.pointer(pt, unwrapped.error_union_ptr, call.frame);
         const eu = try self.loadTyped(pt, eu_ptr_ty, eu_ptr);
         const error_value = try self.errorValue(pt, eu_ty, eu) orelse return error.IllegalBehavior;
-        if (error_value != 0) return try self.runBody(pt, air, liveness, unwrapped.else_body, call);
+        if (error_value != 0) return .{ .branch = unwrapped.else_body };
         const payload_ty = eu_ty.errorUnionPayload(zcu);
         const payload_offset = compiler.codegen.errUnionPayloadOffset(payload_ty, zcu);
         const payload_ptr = offsetPointer(eu_ptr, payload_offset);
@@ -1556,79 +1653,25 @@ pub const Interpreter = struct {
         return self.encode(pt, .makeBool(error_value <= layout.errorCount(pt)));
     }
 
-    fn airBlock(
-        self: *Interpreter,
-        pt: PerThread,
-        air: *const Air,
-        liveness: *const Air.Liveness,
-        inst: Air.Inst.Index,
-        call: *Call,
-    ) Error!?Flow {
-        return self.runBlock(pt, air, liveness, inst, air.unwrapBlock(inst).body, call);
+    /// Enters the body of the block `inst`, as `codegen.c.lowerBlock` lowers one. A branch to the
+    /// block leaves it, and stores the branch's value in the frame as the block's result.
+    fn airBlock(air: *const Air, inst: Air.Inst.Index) Flow {
+        return .{ .enter = .{ .kind = .{ .block = inst }, .body = air.unwrapBlock(inst).body } };
     }
 
-    fn airDbgInlineBlock(
-        self: *Interpreter,
-        pt: PerThread,
-        air: *const Air,
-        liveness: *const Air.Liveness,
-        inst: Air.Inst.Index,
-        call: *Call,
-    ) Error!?Flow {
+    /// `airBlock` for a block a call inlined.
+    fn airDbgInlineBlock(air: *const Air, inst: Air.Inst.Index) Flow {
         const ty_pl = air.instructions.items(.data)[@backingInt(inst)].ty_pl;
         const extra = air.extraData(Air.DbgInlineBlock, ty_pl.payload);
         const block_body: []const Air.Inst.Index =
             @ptrCast(air.extra.items[extra.end..][0..extra.data.body_len]);
-        return self.runBlock(pt, air, liveness, inst, block_body, call);
+        return .{ .enter = .{ .kind = .{ .block = inst }, .body = block_body } };
     }
 
-    /// Runs the body of the block `inst`, as `codegen.c.lowerBlock` lowers one. A branch to the
-    /// block ends it, and stores the branch's value in the frame as the block's result; any other
-    /// exit leaves the enclosing body too, so it is returned.
-    fn runBlock(
-        self: *Interpreter,
-        pt: PerThread,
-        air: *const Air,
-        liveness: *const Air.Liveness,
-        inst: Air.Inst.Index,
-        block_body: []const Air.Inst.Index,
-        call: *Call,
-    ) Error!?Flow {
-        const flow = try self.runBody(pt, air, liveness, block_body, call);
-        switch (flow) {
-            .br => |br| {
-                if (br.block != inst) return flow;
-                call.frame[@backingInt(inst)] = br.value;
-                return null;
-            },
-            .@"return", .repeat, .dispatch => return flow,
-        }
-    }
-
-    /// Runs a loop's body until a branch to the loop ends it, storing the branch's value in the
-    /// frame as the loop's result. Any exit other than a repeat of this loop leaves the enclosing
-    /// body too, so it is returned.
-    fn airLoop(
-        self: *Interpreter,
-        pt: PerThread,
-        air: *const Air,
-        liveness: *const Air.Liveness,
-        inst: Air.Inst.Index,
-        call: *Call,
-    ) Error!?Flow {
-        const loop_body = air.unwrapBlock(inst).body;
-        while (true) {
-            const flow = try self.runBody(pt, air, liveness, loop_body, call);
-            switch (flow) {
-                .repeat => |loop_inst| if (loop_inst != inst) return flow,
-                .br => |br| {
-                    if (br.block != inst) return flow;
-                    call.frame[@backingInt(inst)] = br.value;
-                    return null;
-                },
-                .@"return", .dispatch => return flow,
-            }
-        }
+    /// Enters a loop's body, which runs again at each repeat of the loop until a branch to the
+    /// loop leaves it, storing the branch's value in the frame as the loop's result.
+    fn airLoop(air: *const Air, inst: Air.Inst.Index) Flow {
+        return .{ .enter = .{ .kind = .{ .loop = inst }, .body = air.unwrapBlock(inst).body } };
     }
 
     fn airCmpOp(
@@ -1657,61 +1700,48 @@ pub const Interpreter = struct {
         return self.encode(pt, try self.compareOperands(pt, air, extra.lhs, extra.rhs, frame, op));
     }
 
+    /// Continues with the branch the condition selects, which is noreturn.
     fn airCondBr(
         self: *Interpreter,
         pt: PerThread,
         air: *const Air,
-        liveness: *const Air.Liveness,
         inst: Air.Inst.Index,
-        call: *Call,
+        frame: []const Bytes,
     ) Error!Flow {
         const cond_br = air.unwrapCondBr(inst);
-        const condition = try self.scalar(pt, air, cond_br.condition, call.frame);
+        const condition = try self.scalar(pt, air, cond_br.condition, frame);
         // ! Branching on an undefined condition is illegal behavior.
         if (condition.isUndef(pt.zcu)) return error.IllegalBehavior;
         const branch = if (condition.toBool()) cond_br.then_body else cond_br.else_body;
-        return self.runBody(pt, air, liveness, branch, call);
+        return .{ .branch = branch };
     }
 
+    /// Continues with the case the operand selects, which is noreturn.
     fn airSwitchBr(
         self: *Interpreter,
         pt: PerThread,
         air: *const Air,
-        liveness: *const Air.Liveness,
         inst: Air.Inst.Index,
-        call: *Call,
+        frame: []const Bytes,
     ) Error!Flow {
         const sw = air.unwrapSwitch(inst);
-        const operand = try self.scalar(pt, air, sw.operand, call.frame);
-        const case_body = try self.switchCase(pt, air, sw, operand, call.frame);
-        return self.runBody(pt, air, liveness, case_body, call);
+        const operand = try self.scalar(pt, air, sw.operand, frame);
+        return .{ .branch = try self.switchCase(pt, air, sw, operand, frame) };
     }
 
-    /// Runs the case the operand selects, and then the case each dispatch back to this switch
-    /// selects, until a case leaves the switch some other way.
+    /// Enters the case the operand selects. Each dispatch back to this switch continues with the
+    /// case its operand selects, until a case leaves the switch some other way.
     fn airLoopSwitchBr(
         self: *Interpreter,
         pt: PerThread,
         air: *const Air,
-        liveness: *const Air.Liveness,
         inst: Air.Inst.Index,
-        call: *Call,
+        frame: []const Bytes,
     ) Error!Flow {
         const sw = air.unwrapSwitch(inst);
-        const operand_ty = air.typeOf(sw.operand, &pt.zcu.intern_pool);
-        const layout_context = self.context(pt);
-        var operand = try self.scalar(pt, air, sw.operand, call.frame);
-        while (true) {
-            const case_body = try self.switchCase(pt, air, sw, operand, call.frame);
-            const flow = try self.runBody(pt, air, liveness, case_body, call);
-            switch (flow) {
-                .dispatch => |dispatch| {
-                    if (dispatch.block != inst) return flow;
-                    operand = try layout.readScalar(layout_context, operand_ty, dispatch.value, 0);
-                },
-                .@"return", .br, .repeat => return flow,
-            }
-        }
+        const operand = try self.scalar(pt, air, sw.operand, frame);
+        const case_body = try self.switchCase(pt, air, sw, operand, frame);
+        return .{ .enter = .{ .kind = .{ .loop_switch = inst }, .body = case_body } };
     }
 
     fn airSwitchDispatch(
@@ -1987,13 +2017,15 @@ pub const Interpreter = struct {
         return (try self.wordBytes(pt, air.typeOfIndex(inst, &pt.zcu.intern_pool), previous)).?;
     }
 
+    /// Calls the callee: an external function's result is stored in the frame, and null returned;
+    /// a Zig function's call is returned, to run in the loop the caller runs in (see `runFunc`).
     fn airCall(
         self: *Interpreter,
         pt: PerThread,
         air: *const Air,
         inst: Air.Inst.Index,
-        frame: []const Bytes,
-    ) Error!Bytes {
+        frame: []Bytes,
+    ) Error!?Flow {
         const zcu = pt.zcu;
         const ip = &zcu.intern_pool;
         const call = air.unwrapCall(inst);
@@ -2011,7 +2043,10 @@ pub const Interpreter = struct {
         };
 
         switch (ip.indexToKey(callee)) {
-            .@"extern" => |ext| return self.callExtern(pt, air, ext, call.args, frame),
+            .@"extern" => |ext| {
+                frame[@backingInt(inst)] = try self.callExtern(pt, air, ext, call.args, frame);
+                return null;
+            },
             else => {},
         }
 
@@ -2024,7 +2059,7 @@ pub const Interpreter = struct {
             args[arg_count] = try self.operandBytes(pt, ref, frame);
             arg_count += 1;
         }
-        return self.runFunc(pt, callee, args[0..arg_count]);
+        return .{ .call = .{ .func = callee, .args = args[0..arg_count] } };
     }
 
     /// The function whose code is the allocation `id`, if it is a function's code.
