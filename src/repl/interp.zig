@@ -3360,6 +3360,8 @@ pub const Interpreter = struct {
         return pt.aggregateValue(dest_ty, elems);
     }
 
+    /// An integer as a float, as `Sema.zirFloatFromInt` folds it: through `f128`, which rounds an
+    /// integer of more than 113 significant bits twice, where compiled code rounds once.
     fn floatFromIntScalar(pt: PerThread, operand_value: Value, float_ty: Type) Error!Value {
         if (operand_value.isUndef(pt.zcu)) return pt.undefValue(float_ty);
         return pt.floatValue(float_ty, operand_value.toFloat(f128, pt.zcu));
