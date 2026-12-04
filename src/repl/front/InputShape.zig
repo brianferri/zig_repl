@@ -221,7 +221,7 @@ pub fn splitTrailingExpr(gpa: std.mem.Allocator, input: []const u8) std.mem.Allo
 
 /// Whether `source` parses as a container's declarations, without parse errors (see
 /// `isDeclarations`).
-pub fn parsesAsDeclarations(
+fn parsesAsDeclarations(
     gpa: std.mem.Allocator,
     source: []const u8,
 ) std.mem.Allocator.Error!bool {

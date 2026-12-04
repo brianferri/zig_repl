@@ -24,7 +24,7 @@ test "compliance: diagnostics match the compiler's wording" {
     try compliance.expectDiagnostic(
         a,
         &.{
-            "var g: u32 = 5",
+            "var g: u32 = 5;",
             "blk: { const S = struct { fn f(x: u32) u8 { return x; } }; break :blk S.f(g); }",
         },
         "expected type 'u8', found 'u32'",

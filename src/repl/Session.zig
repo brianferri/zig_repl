@@ -231,22 +231,16 @@ fn reject(self: *Session, mark: usize, diag: *std.Io.Writer) !Value {
     return error.AnalysisFailed;
 }
 
-/// Adds a declaration (`const`/`var`/`fn`/...) to the session; it binds a name for later lines
-/// but doesn't yield a value. A statement terminator is supplied when the line needs one: a
-/// `const`/`var` binding ends in `;`, and a `fn`/`test`/`comptime` body ends in `}`, so the parser
-/// decides. A line that parses neither way goes in as written, so the compiler reports its error.
+/// Adds a declaration (`const`/`var`/`fn`/...) to the session, as written; it binds a name for
+/// later lines but doesn't yield a value. A line that isn't a complete declaration fails as it
+/// fails in a source file, so the compiler reports it.
 pub fn declare(self: *Session, source: []const u8, diag: *std.Io.Writer) !void {
     assert(source.len > 0);
     try self.ensureLineFree(diag);
 
     const trimmed = std.mem.trimEnd(u8, source, " \t\r\n");
     assert(trimmed.len > 0);
-    const with_semicolon = try std.fmt.allocPrint(self.gpa, "{s};", .{trimmed});
-    defer self.gpa.free(with_semicolon);
-    const needs_semicolon = !try InputShape.parsesAsDeclarations(self.gpa, trimmed) and
-        try InputShape.parsesAsDeclarations(self.gpa, with_semicolon);
-    const decl = if (needs_semicolon) with_semicolon else trimmed;
-    const line = try std.fmt.allocPrint(self.gpa, "{s}\n", .{decl});
+    const line = try std.fmt.allocPrint(self.gpa, "{s}\n", .{trimmed});
     defer self.gpa.free(line);
 
     try self.append(line, diag);
