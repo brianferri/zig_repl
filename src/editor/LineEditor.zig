@@ -1,22 +1,26 @@
-//! Multi-line REPL editor over the `terminal/` subsystem: consumes canonical `Event`s, emits one assembled
-//! input per `readLine`. Full-redraw on every state change (the whole buffer is re-emitted, the cursor
-//! repositioned via CSI); the cursor is a byte index into `buffer`.
+//! Multi-line REPL editor over the `terminal/` subsystem: consumes canonical `Event`s, emits one
+//! assembled input per `readLine`. Full-redraw on every state change (the whole buffer is
+//! re-emitted, the cursor repositioned via CSI). `buffer` is UTF-8, and the cursor is a byte index
+//! into it at the start of a codepoint, moved a codepoint at a time; each codepoint is drawn one
+//! column wide. A byte outside a valid UTF-8 sequence, which a paste may carry, counts as a
+//! codepoint of its own.
 
 const std = @import("std");
 const assert = std.debug.assert;
 const Device = @import("device").Device;
 const Event = @import("device").Event;
-const themes = @import("theme.zig");
+const Theme = @import("Theme.zig");
 const ColorLevel = @import("device").Color.ColorLevel;
 
 const LineEditor = @This();
 
-pub const max_input_bytes: u32 = 4096;
 pub const history_max_entries: u32 = 1000;
 
 /// Every method but `readLine` writes only here.
 writer: *std.Io.Writer,
 gpa: std.mem.Allocator,
+/// The longest input the editor takes, which is what its consumer accepts as a line.
+input_bytes_max: u32,
 buffer: std.ArrayList(u8),
 cursor: u32,
 /// Visible rows the current draw occupies (prompt line + one per
@@ -35,11 +39,13 @@ history_offset: ?u32,
 /// can restore the in-progress edit.
 draft: std.ArrayList(u8),
 
-pub fn init(gpa: std.mem.Allocator, writer: *std.Io.Writer) LineEditor {
+pub fn init(gpa: std.mem.Allocator, writer: *std.Io.Writer, input_bytes_max: u32) LineEditor {
     assert(@intFromPtr(writer) != 0);
+    assert(input_bytes_max > 0);
     return .{
         .writer = writer,
         .gpa = gpa,
+        .input_bytes_max = input_bytes_max,
         .buffer = .empty,
         .cursor = 0,
         .lines_drawn = 0,
@@ -68,9 +74,9 @@ pub fn deinit(editor: *LineEditor) void {
     editor.* = undefined;
 }
 
-/// Null on EOF (Ctrl+D on empty buffer, or the terminal closing). The returned slice points into the
-/// editor's buffer and the next `readLine` overwrites it.
-pub fn readLine(editor: *LineEditor, device: *Device, theme: *const themes.Theme) !?[]const u8 {
+/// Null on EOF (Ctrl+D on empty buffer, or the terminal closing). The returned slice points into
+/// the editor's buffer and the next `readLine` overwrites it.
+pub fn readLine(editor: *LineEditor, device: *Device, theme: *const Theme) !?[]const u8 {
     assert(@intFromPtr(editor) != 0);
     assert(@intFromPtr(device) != 0);
     const level = device.color_level;
@@ -83,7 +89,7 @@ pub fn readLine(editor: *LineEditor, device: *Device, theme: *const themes.Theme
         const event = maybe_event orelse return null;
         const outcome = try editor.applyEvent(event);
         switch (outcome) {
-            .keep_reading => try editor.redraw(theme, level),
+            .continue_reading => try editor.redraw(theme, level),
             .submit => {
                 try editor.moveCursorBelowInput();
                 try editor.pushHistory(editor.buffer.items);
@@ -97,8 +103,8 @@ pub fn readLine(editor: *LineEditor, device: *Device, theme: *const themes.Theme
     }
 }
 
-/// Moves onto a fresh row below the last input row, so the caller's output doesn't overwrite the input
-/// rows the final redraw left the cursor among.
+/// Moves onto a fresh row below the last input row, so the caller's output doesn't overwrite
+/// the input rows the final redraw left the cursor among.
 fn moveCursorBelowInput(editor: *LineEditor) !void {
     assert(editor.lines_drawn >= 1);
     assert(editor.cursor_row_drawn < editor.lines_drawn);
@@ -126,14 +132,14 @@ pub fn pushHistory(editor: *LineEditor, input: []const u8) !void {
     try editor.history.append(editor.gpa, copy);
 }
 
-pub const Outcome = enum { keep_reading, submit, eof_empty };
+pub const Outcome = enum { continue_reading, submit, eof_empty };
 
 pub fn applyEvent(editor: *LineEditor, event: Event.Event) !Outcome {
     assert(@intFromPtr(editor) != 0);
     assert(editor.cursor <= editor.buffer.items.len);
     return switch (event) {
         .key_press, .key_repeat => |k| editor.applyKey(k),
-        .key_release, .focus_in, .focus_out, .resize => .keep_reading,
+        .key_release, .focus_in, .focus_out, .resize => .continue_reading,
         .paste => |bytes| editor.applyPaste(bytes),
         .eof => .eof_empty,
     };
@@ -141,7 +147,7 @@ pub fn applyEvent(editor: *LineEditor, event: Event.Event) !Outcome {
 
 fn applyKey(editor: *LineEditor, key: Event.Key) !Outcome {
     if (key.codepoint == Event.key.enter) {
-        if (key.modifiers.shift) return editor.insertByte('\n');
+        if (key.modifiers.shift) return editor.insertCodepoint('\n');
         return .submit;
     }
     if (key.modifiers.ctrl) return editor.applyCtrl(key.codepoint);
@@ -154,90 +160,111 @@ fn applyKey(editor: *LineEditor, key: Event.Key) !Outcome {
         Event.key.end => editor.moveToLineEnd(),
         Event.key.up => editor.moveUp(),
         Event.key.down => editor.moveDown(),
-        Event.key.tab => editor.insertByte('\t'),
-        0x20...0x7e => editor.insertByte(@intCast(key.codepoint)),
-        else => .keep_reading,
+        Event.key.tab => editor.insertCodepoint('\t'),
+        // ? The rest are characters, apart from C1 controls, surrogate halves, and the
+        // Private-Use Area where functional keys live (see `Event.key`).
+        0x20...0x7e,
+        0xa0...0xd7ff,
+        0xf900...0x10ffff,
+        => editor.insertCodepoint(key.codepoint),
+        else => .continue_reading,
     };
 }
 
 fn applyCtrl(editor: *LineEditor, codepoint: u21) !Outcome {
     return switch (codepoint) {
         'c' => editor.cancelInput(),
-        'd' => if (editor.buffer.items.len == 0) .eof_empty else .keep_reading,
+        'd' => if (editor.buffer.items.len == 0) .eof_empty else .continue_reading,
         'l' => editor.clearScreen(),
         'a' => editor.moveToLineStart(),
         'e' => editor.moveToLineEnd(),
         'k' => editor.deleteToLineEnd(),
-        else => .keep_reading,
+        else => .continue_reading,
     };
 }
 
-fn insertByte(editor: *LineEditor, b: u8) !Outcome {
+/// Beeps and leaves the line as it is when the codepoint doesn't fit in it.
+fn insertCodepoint(editor: *LineEditor, codepoint: u21) !Outcome {
     assert(editor.cursor <= editor.buffer.items.len);
-    if (editor.buffer.items.len >= max_input_bytes) return editor.beep();
-    try editor.buffer.insert(editor.gpa, editor.cursor, b);
-    editor.cursor += 1;
+    var encoded: [4]u8 = undefined;
+    // ? The callers pass only codepoints UTF-8 encodes, which excludes surrogate halves and
+    // values past U+10FFFF.
+    const encoded_len = std.unicode.utf8Encode(codepoint, &encoded) catch unreachable;
+    if (editor.buffer.items.len + encoded_len > editor.input_bytes_max) return editor.beep();
+    try editor.buffer.insertSlice(editor.gpa, editor.cursor, encoded[0..encoded_len]);
+    editor.cursor += encoded_len;
     assert(editor.cursor <= editor.buffer.items.len);
-    return .keep_reading;
+    return .continue_reading;
 }
 
+/// Inserts the pasted bytes at the cursor. A paste longer than the line has room for is cut at
+/// the last codepoint that fits, and beeps, as typing past the limit does.
 fn applyPaste(editor: *LineEditor, bytes: []const u8) !Outcome {
-    for (bytes) |b| {
-        if (editor.buffer.items.len >= max_input_bytes) break;
-        try editor.buffer.insert(editor.gpa, editor.cursor, b);
-        editor.cursor += 1;
+    assert(editor.cursor <= editor.buffer.items.len);
+    assert(editor.buffer.items.len <= editor.input_bytes_max);
+    assert(bytes.len < std.math.maxInt(u32));
+    const room = editor.input_bytes_max - @as(u32, @intCast(editor.buffer.items.len));
+
+    var fitting: u32 = 0;
+    while (fitting < bytes.len) {
+        const end = codepointEnd(bytes, fitting);
+        if (end > room) break;
+        fitting = end;
     }
-    return .keep_reading;
+    try editor.buffer.insertSlice(editor.gpa, editor.cursor, bytes[0..fitting]);
+    editor.cursor += fitting;
+    assert(editor.buffer.items.len <= editor.input_bytes_max);
+
+    if (fitting < bytes.len) return editor.beep();
+    return .continue_reading;
 }
 
 fn backspace(editor: *LineEditor) !Outcome {
     assert(editor.cursor <= editor.buffer.items.len);
     if (editor.cursor == 0) return editor.beep();
-    _ = editor.buffer.orderedRemove(editor.cursor - 1);
-    editor.cursor -= 1;
+    const start = codepointStart(editor.buffer.items, editor.cursor);
+    editor.buffer.replaceRangeAssumeCapacity(start, editor.cursor - start, &.{});
+    editor.cursor = start;
     assert(editor.cursor <= editor.buffer.items.len);
-    return .keep_reading;
+    return .continue_reading;
 }
 
 fn deleteForward(editor: *LineEditor) !Outcome {
     assert(editor.cursor <= editor.buffer.items.len);
     if (editor.cursor >= editor.buffer.items.len) return editor.beep();
-    _ = editor.buffer.orderedRemove(editor.cursor);
+    const end = codepointEnd(editor.buffer.items, editor.cursor);
+    editor.buffer.replaceRangeAssumeCapacity(editor.cursor, end - editor.cursor, &.{});
     assert(editor.cursor <= editor.buffer.items.len);
-    return .keep_reading;
+    return .continue_reading;
 }
 
 fn deleteToLineEnd(editor: *LineEditor) !Outcome {
-    var end = editor.cursor;
-    while (end < editor.buffer.items.len and editor.buffer.items[end] != '\n') end += 1;
-    const removed = end - editor.cursor;
+    const removed = editor.lineEnd(editor.cursor) - editor.cursor;
     if (removed == 0) return editor.beep();
     editor.buffer.replaceRangeAssumeCapacity(editor.cursor, removed, &.{});
-    return .keep_reading;
+    return .continue_reading;
 }
 
 fn moveLeft(editor: *LineEditor) !Outcome {
-    if (editor.cursor > 0) editor.cursor -= 1;
-    return .keep_reading;
+    if (editor.cursor > 0) editor.cursor = codepointStart(editor.buffer.items, editor.cursor);
+    return .continue_reading;
 }
 
 fn moveRight(editor: *LineEditor) !Outcome {
-    if (editor.cursor < editor.buffer.items.len) editor.cursor += 1;
-    return .keep_reading;
+    if (editor.cursor < editor.buffer.items.len) {
+        editor.cursor = codepointEnd(editor.buffer.items, editor.cursor);
+    }
+    return .continue_reading;
 }
 
 fn moveToLineStart(editor: *LineEditor) !Outcome {
-    while (editor.cursor > 0 and editor.buffer.items[editor.cursor - 1] != '\n') {
-        editor.cursor -= 1;
-    }
-    return .keep_reading;
+    editor.cursor = editor.lineStart(editor.cursor);
+    return .continue_reading;
 }
 
 fn moveToLineEnd(editor: *LineEditor) !Outcome {
-    while (editor.cursor < editor.buffer.items.len and editor.buffer.items[editor.cursor] != '\n') {
-        editor.cursor += 1;
-    }
-    return .keep_reading;
+    editor.cursor = editor.lineEnd(editor.cursor);
+    return .continue_reading;
 }
 
 fn moveUp(editor: *LineEditor) !Outcome {
@@ -249,60 +276,35 @@ fn moveUp(editor: *LineEditor) !Outcome {
 fn moveDown(editor: *LineEditor) !Outcome {
     if (editor.history_offset != null) return editor.recallNewer();
     if (!editor.onLastBufferRow()) return editor.moveDownWithinBuffer();
-    return .keep_reading;
+    return .continue_reading;
 }
 
 fn onFirstBufferRow(editor: *LineEditor) bool {
-    var i: u32 = 0;
-    while (i < editor.cursor) : (i += 1) {
-        if (editor.buffer.items[i] == '\n') return false;
-    }
-    return true;
+    return editor.lineStart(editor.cursor) == 0;
 }
 
 fn onLastBufferRow(editor: *LineEditor) bool {
-    var i: u32 = editor.cursor;
-    while (i < editor.buffer.items.len) : (i += 1) {
-        if (editor.buffer.items[i] == '\n') return false;
-    }
-    return true;
+    return editor.lineEnd(editor.cursor) == editor.buffer.items.len;
 }
 
+/// Moves to the row above, at the same column or the row's end when it is shorter.
 fn moveUpWithinBuffer(editor: *LineEditor) !Outcome {
     const col = editor.currentColumn();
-    while (editor.cursor > 0 and editor.buffer.items[editor.cursor - 1] != '\n') {
-        editor.cursor -= 1;
-    }
-    if (editor.cursor == 0) return editor.beep();
-    editor.cursor -= 1;
-    while (editor.cursor > 0 and editor.buffer.items[editor.cursor - 1] != '\n') {
-        editor.cursor -= 1;
-    }
-    var step: u32 = 0;
-    while (step < col and
-        editor.cursor < editor.buffer.items.len and
-        editor.buffer.items[editor.cursor] != '\n') : (step += 1)
-    {
-        editor.cursor += 1;
-    }
-    return .keep_reading;
+    const start = editor.lineStart(editor.cursor);
+    if (start == 0) return editor.beep();
+    const above_end = start - 1;
+    editor.cursor = editor.columnPosition(editor.lineStart(above_end), col);
+    return .continue_reading;
 }
 
+/// Moves to the row below, at the same column or the row's end when it is shorter.
 fn moveDownWithinBuffer(editor: *LineEditor) !Outcome {
     const col = editor.currentColumn();
-    while (editor.cursor < editor.buffer.items.len and editor.buffer.items[editor.cursor] != '\n') {
-        editor.cursor += 1;
-    }
-    if (editor.cursor >= editor.buffer.items.len) return editor.beep();
-    editor.cursor += 1;
-    var step: u32 = 0;
-    while (step < col and
-        editor.cursor < editor.buffer.items.len and
-        editor.buffer.items[editor.cursor] != '\n') : (step += 1)
-    {
-        editor.cursor += 1;
-    }
-    return .keep_reading;
+    const end = editor.lineEnd(editor.cursor);
+    if (end == editor.buffer.items.len) return editor.beep();
+    const below_start = end + 1;
+    editor.cursor = editor.columnPosition(below_start, col);
+    return .continue_reading;
 }
 
 fn recallOlder(editor: *LineEditor) !Outcome {
@@ -317,7 +319,7 @@ fn recallOlder(editor: *LineEditor) !Outcome {
     }
     editor.history_offset = next_offset;
     try editor.replaceWithHistory(next_offset);
-    return .keep_reading;
+    return .continue_reading;
 }
 
 fn recallNewer(editor: *LineEditor) !Outcome {
@@ -325,12 +327,12 @@ fn recallNewer(editor: *LineEditor) !Outcome {
     if (offset == 0) {
         editor.history_offset = null;
         try editor.restoreDraft();
-        return .keep_reading;
+        return .continue_reading;
     }
     const new_offset = offset - 1;
     editor.history_offset = new_offset;
     try editor.replaceWithHistory(new_offset);
-    return .keep_reading;
+    return .continue_reading;
 }
 
 fn saveDraft(editor: *LineEditor) !void {
@@ -355,38 +357,89 @@ fn replaceWithHistory(editor: *LineEditor, offset: u32) !void {
     assert(editor.cursor == editor.buffer.items.len);
 }
 
+/// The codepoints between the start of the cursor's row and the cursor.
 fn currentColumn(editor: *LineEditor) u32 {
-    var c = editor.cursor;
-    while (c > 0 and editor.buffer.items[c - 1] != '\n') c -= 1;
-    return editor.cursor - c;
+    const items = editor.buffer.items;
+    var position = editor.lineStart(editor.cursor);
+    var column: u32 = 0;
+    while (position < editor.cursor) : (column += 1) position = codepointEnd(items, position);
+    return column;
+}
+
+/// Where column `column` of the row starting at byte `row_start` is: `column` codepoints in, or
+/// the row's end when it is shorter.
+fn columnPosition(editor: *const LineEditor, row_start: u32, column: u32) u32 {
+    const row_end = editor.lineEnd(row_start);
+    var position = row_start;
+    var walked: u32 = 0;
+    while (walked < column and position < row_end) : (walked += 1) {
+        position = codepointEnd(editor.buffer.items, position);
+    }
+    assert(position <= row_end);
+    return position;
+}
+
+/// Where the codepoint starting at byte `position` of `bytes` ends: past its UTF-8 sequence, or
+/// past the one byte when a valid sequence doesn't start there.
+fn codepointEnd(bytes: []const u8, position: u32) u32 {
+    assert(position < bytes.len);
+    const sequence_len = std.unicode.utf8ByteSequenceLength(bytes[position]) catch
+        return position + 1;
+    if (bytes.len - position < sequence_len) return position + 1;
+    if (!std.unicode.utf8ValidateSlice(bytes[position..][0..sequence_len])) return position + 1;
+    return position + sequence_len;
+}
+
+/// Where the codepoint ending at byte `position` of `bytes` starts, as `codepointEnd` divides
+/// the bytes.
+fn codepointStart(bytes: []const u8, position: u32) u32 {
+    assert(position > 0);
+    assert(position <= bytes.len);
+    var start = position - 1;
+    // ? A UTF-8 sequence is its first byte and up to three continuation bytes.
+    while (start > 0 and position - start < 4 and bytes[start] & 0b1100_0000 == 0b1000_0000) {
+        start -= 1;
+    }
+    if (codepointEnd(bytes, start) == position) return start;
+    return position - 1;
+}
+
+/// Where the row containing byte `position` starts: just past the newline before it, or 0.
+fn lineStart(editor: *const LineEditor, position: u32) u32 {
+    const before = editor.buffer.items[0..position];
+    const newline = std.mem.findScalarLast(u8, before, '\n') orelse return 0;
+    return @intCast(newline + 1);
+}
+
+/// Where the row containing byte `position` ends: at the newline after it, or the buffer's end.
+fn lineEnd(editor: *const LineEditor, position: u32) u32 {
+    const items = editor.buffer.items;
+    return @intCast(std.mem.findScalarPos(u8, items, position, '\n') orelse items.len);
 }
 
 fn cancelInput(editor: *LineEditor) !Outcome {
     try editor.writer.writeAll("^C\r\n");
     try editor.writer.flush();
-    editor.buffer.clearRetainingCapacity();
-    editor.cursor = 0;
-    editor.lines_drawn = 0;
-    editor.cursor_row_drawn = 0;
-    return .keep_reading;
+    editor.beginLine();
+    return .continue_reading;
 }
 
 fn clearScreen(editor: *LineEditor) !Outcome {
     // ? Reset the tracking fields so the next redraw doesn't move up
-    // through a row that no longer exists.
+    // through a row that isn't there anymore.
     try editor.writer.writeAll("\x1b[2J\x1b[H");
     editor.lines_drawn = 0;
     editor.cursor_row_drawn = 0;
-    return .keep_reading;
+    return .continue_reading;
 }
 
 fn beep(editor: *LineEditor) !Outcome {
     try editor.writer.writeAll("\x07");
     try editor.writer.flush();
-    return .keep_reading;
+    return .continue_reading;
 }
 
-fn redraw(editor: *LineEditor, theme: *const themes.Theme, level: ColorLevel) !void {
+fn redraw(editor: *LineEditor, theme: *const Theme, level: ColorLevel) !void {
     assert(@intFromPtr(editor) != 0);
     assert(editor.cursor <= editor.buffer.items.len);
     assert(editor.lines_drawn == 0 or editor.cursor_row_drawn < editor.lines_drawn);
@@ -405,21 +458,25 @@ fn redraw(editor: *LineEditor, theme: *const themes.Theme, level: ColorLevel) !v
     var cursor_row: u32 = 0;
     var seen_cursor = editor.cursor == 0;
 
-    for (editor.buffer.items, 0..) |b, i| {
-        if (!seen_cursor and @as(u32, @intCast(i)) == editor.cursor) {
+    const items = editor.buffer.items;
+    var position: u32 = 0;
+    while (position < items.len) {
+        if (!seen_cursor and position >= editor.cursor) {
             cursor_col = col;
             cursor_row = row;
             seen_cursor = true;
         }
-        if (b == '\n') {
+        const end = codepointEnd(items, position);
+        if (items[position] == '\n') {
             try writer.writeAll("\r\n");
             try theme.continuation.write(writer, level);
             row += 1;
             col = @intCast(theme.continuation.width());
         } else {
-            try writer.writeByte(b);
+            try writer.writeAll(items[position..end]);
             col += 1;
         }
+        position = end;
     }
     if (!seen_cursor) {
         cursor_col = col;
@@ -438,6 +495,9 @@ fn redraw(editor: *LineEditor, theme: *const themes.Theme, level: ColorLevel) !v
 }
 
 const testing = std.testing;
+
+/// Room for every input the editor's tests type.
+pub const test_input_bytes_max: u32 = 4096;
 
 fn keyPress(cp: u21) Event.Event {
     return .{ .key_press = .{ .codepoint = cp } };
@@ -458,7 +518,7 @@ fn typeBytes(ed: *LineEditor, bytes: []const u8) !void {
 test "currentColumn: single-line buffer reports cursor offset" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try typeBytes(&ed, "hello");
     ed.cursor = 3;
@@ -468,7 +528,7 @@ test "currentColumn: single-line buffer reports cursor offset" {
 test "currentColumn: multi-line buffer reports column within current line" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try ed.buffer.appendSlice(ed.gpa, "abc\ndefgh");
     ed.cursor = 6; // 'f' (offset 2 from line-start at 4)
@@ -478,7 +538,7 @@ test "currentColumn: multi-line buffer reports column within current line" {
 test "mid-line insert preserves bytes after cursor" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try typeBytes(&ed, "abc");
     _ = try ed.applyEvent(keyPress(Event.key.left));
@@ -490,7 +550,7 @@ test "mid-line insert preserves bytes after cursor" {
 test "shift+enter inserts a newline at cursor" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try typeBytes(&ed, "a");
     _ = try ed.applyEvent(shiftPress(Event.key.enter));
@@ -502,7 +562,7 @@ test "shift+enter inserts a newline at cursor" {
 test "backspace at start of continuation joins lines" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try typeBytes(&ed, "a");
     _ = try ed.applyEvent(shiftPress(Event.key.enter));
@@ -513,19 +573,19 @@ test "backspace at start of continuation joins lines" {
     try testing.expectEqual(@as(u32, 1), ed.cursor);
 }
 
-test "arrow up + edit keeps cursor bookkeeping inside drawn area" {
+test "arrow up + edit leaves the cursor bookkeeping inside the drawn area" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try typeBytes(&ed, "abc");
     _ = try ed.applyEvent(shiftPress(Event.key.enter));
     try typeBytes(&ed, "def");
-    try ed.redraw(themes.default, .none);
+    try ed.redraw(Theme.default, .none);
     _ = try ed.applyEvent(keyPress(Event.key.up));
-    try ed.redraw(themes.default, .none);
+    try ed.redraw(Theme.default, .none);
     _ = try ed.applyEvent(keyPress('X'));
-    try ed.redraw(themes.default, .none);
+    try ed.redraw(Theme.default, .none);
     try testing.expectEqualStrings("abcX\ndef", ed.buffer.items);
     // ! Guard: cursor_row_drawn set above lines_drawn made the next
     // redraw's CSI A overshoot into already-rendered terminal lines.
@@ -535,14 +595,14 @@ test "arrow up + edit keeps cursor bookkeeping inside drawn area" {
 test "moveCursorBelowInput descends past last input row before newline" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try typeBytes(&ed, "a");
     _ = try ed.applyEvent(shiftPress(Event.key.enter));
     try typeBytes(&ed, "b");
-    try ed.redraw(themes.default, .none);
+    try ed.redraw(Theme.default, .none);
     _ = try ed.applyEvent(keyPress(Event.key.up));
-    try ed.redraw(themes.default, .none);
+    try ed.redraw(Theme.default, .none);
     aw.clearRetainingCapacity();
     try ed.moveCursorBelowInput();
     const out = aw.writer.buffered();
@@ -555,7 +615,7 @@ test "moveCursorBelowInput descends past last input row before newline" {
 test "history recall replaces buffer with prior entry" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try ed.pushHistory("foo");
     try ed.pushHistory("bar");
@@ -572,7 +632,7 @@ test "history recall replaces buffer with prior entry" {
 test "history dedups consecutive identical entries" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try ed.pushHistory("foo");
     try ed.pushHistory("foo");
@@ -583,17 +643,120 @@ test "history dedups consecutive identical entries" {
 test "paste with embedded newline splits into multi-line buffer" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     _ = try ed.applyEvent(.{ .paste = "abc\ndef" });
     try testing.expectEqualStrings("abc\ndef", ed.buffer.items);
     try testing.expectEqual(@as(u32, 7), ed.cursor);
 }
 
+test "a paste past the limit inserts what fits and beeps" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, 4);
+    defer ed.deinit();
+    try typeBytes(&ed, "a");
+    _ = try ed.applyEvent(.{ .paste = "bcdef" });
+    try testing.expectEqualStrings("abcd", ed.buffer.items);
+    try testing.expectEqual(@as(u32, 4), ed.cursor);
+    try testing.expect(std.mem.findScalar(u8, aw.writer.buffered(), 0x07) != null);
+}
+
+test "a paste cut by the limit ends on a codepoint boundary" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, 4);
+    defer ed.deinit();
+    _ = try ed.applyEvent(.{ .paste = "a\u{e9}\u{e9}" });
+    try testing.expectEqualStrings("a\u{e9}", ed.buffer.items);
+    try testing.expect(std.mem.findScalar(u8, aw.writer.buffered(), 0x07) != null);
+}
+
+test "a paste that fits doesn't beep" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, 4);
+    defer ed.deinit();
+    _ = try ed.applyEvent(.{ .paste = "abcd" });
+    try testing.expectEqualStrings("abcd", ed.buffer.items);
+    try testing.expect(std.mem.findScalar(u8, aw.writer.buffered(), 0x07) == null);
+}
+
+test "a character too long for the room left beeps and leaves the line" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, 2);
+    defer ed.deinit();
+    try typeBytes(&ed, "a");
+    _ = try ed.applyEvent(keyPress(0xe9));
+    try testing.expectEqualStrings("a", ed.buffer.items);
+    try testing.expect(std.mem.findScalar(u8, aw.writer.buffered(), 0x07) != null);
+}
+
+test "a multibyte character moves and deletes as one codepoint" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
+    defer ed.deinit();
+    try typeBytes(&ed, "a");
+    _ = try ed.applyEvent(keyPress(0xe9));
+    _ = try ed.applyEvent(keyPress(0x1f600));
+    try testing.expectEqualStrings("a\u{e9}\u{1f600}", ed.buffer.items);
+    try testing.expectEqual(@as(u32, 7), ed.cursor);
+
+    _ = try ed.applyEvent(keyPress(Event.key.backspace));
+    try testing.expectEqualStrings("a\u{e9}", ed.buffer.items);
+    try testing.expectEqual(@as(u32, 3), ed.cursor);
+
+    _ = try ed.applyEvent(keyPress(Event.key.left));
+    try testing.expectEqual(@as(u32, 1), ed.cursor);
+    _ = try ed.applyEvent(keyPress(Event.key.right));
+    try testing.expectEqual(@as(u32, 3), ed.cursor);
+    _ = try ed.applyEvent(keyPress(Event.key.left));
+    _ = try ed.applyEvent(keyPress(Event.key.delete));
+    try testing.expectEqualStrings("a", ed.buffer.items);
+}
+
+test "a functional key in the Private-Use Area isn't inserted" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
+    defer ed.deinit();
+    _ = try ed.applyEvent(keyPress(Event.key.f5));
+    _ = try ed.applyEvent(keyPress(Event.key.page_up));
+    try testing.expectEqualStrings("", ed.buffer.items);
+}
+
+test "up and down move to the same column, counted in codepoints" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
+    defer ed.deinit();
+    try ed.buffer.appendSlice(ed.gpa, "abcd\n\u{e9}\u{e9}x");
+    ed.cursor = 9; // past the second U+00E9, column 2
+    _ = try ed.applyEvent(keyPress(Event.key.up));
+    try testing.expectEqual(@as(u32, 2), ed.cursor);
+    _ = try ed.applyEvent(keyPress(Event.key.down));
+    try testing.expectEqual(@as(u32, 9), ed.cursor);
+}
+
+test "redraw draws a multibyte character one column wide" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
+    defer ed.deinit();
+    _ = try ed.applyEvent(keyPress(0xe9));
+    try ed.redraw(Theme.default, .none);
+    var expected_buffer: [16]u8 = undefined;
+    const column = Theme.default.primary.width() + 1;
+    const expected = try std.fmt.bufPrint(&expected_buffer, "\r\x1b[{d}C", .{column});
+    try testing.expect(std.mem.endsWith(u8, aw.writer.buffered(), expected));
+}
+
 test "ctrl+a then ctrl+e bookend cursor across line" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try typeBytes(&ed, "hello world");
     _ = try ed.applyEvent(ctrlPress('a'));
@@ -605,7 +768,7 @@ test "ctrl+a then ctrl+e bookend cursor across line" {
 test "ctrl+k kills from cursor to end of line" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var ed = LineEditor.init(testing.allocator, &aw.writer);
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
     defer ed.deinit();
     try typeBytes(&ed, "abcdef");
     ed.cursor = 3;

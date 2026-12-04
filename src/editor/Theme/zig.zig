@@ -2,12 +2,7 @@
 
 const Theme = @import("../Theme.zig");
 
-const zig_orange: Theme.Color = .{
-    .rgb = .{ .r = 247, .g = 164, .b = 29 },
-    .truecolor = "\x1b[38;2;247;164;29m",
-    .palette256 = "\x1b[38;5;214m",
-    .basic = "\x1b[33m",
-};
+const zig_orange: Theme.Color = .init(.{ .r = 247, .g = 164, .b = 29 }, 214, .yellow);
 
 pub const theme: Theme = .{
     .name = "zig",

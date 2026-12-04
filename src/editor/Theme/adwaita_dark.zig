@@ -1,12 +1,8 @@
-//! Adwaita dark theme: prompts in the GNOME Adwaita accent blue (#3584E4)
+//! Adwaita dark theme: prompts in the GNOME Adwaita accent blue (#3584E4).
+
 const Theme = @import("../Theme.zig");
 
-const adwaita_blue: Theme.Color = .{
-    .rgb = .{ .r = 53, .g = 132, .b = 228 },
-    .truecolor = "\x1b[38;2;53;132;228m",
-    .palette256 = "\x1b[38;5;68m",
-    .basic = "\x1b[34m",
-};
+const adwaita_blue: Theme.Color = .init(.{ .r = 53, .g = 132, .b = 228 }, 68, .blue);
 
 pub const theme: Theme = .{
     .name = "adwaita-dark",

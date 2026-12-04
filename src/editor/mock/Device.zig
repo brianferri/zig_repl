@@ -11,7 +11,8 @@ const Color = @import("device").Color;
 const Mock = @This();
 
 interface: Device,
-/// Pending events, oldest at `head`; `readEvent` advances `head`, so a drained queue keeps its capacity.
+/// Pending events, oldest at `head`; `readEvent` advances `head`, so a drained queue retains its
+/// capacity.
 queue: std.ArrayList(Event.Event),
 head: usize,
 gpa: std.mem.Allocator,
@@ -53,7 +54,7 @@ fn vtableReadEvent(d: *Device) anyerror!?Event.Event {
 
 const testing = std.testing;
 const LineEditor = @import("../LineEditor.zig");
-const themes = @import("../theme.zig");
+const Theme = @import("../Theme.zig");
 
 fn pushKeys(dev: *Mock, bytes: []const u8) !void {
     for (bytes) |b| try dev.push(.{ .key_press = .{ .codepoint = b } });
@@ -67,10 +68,10 @@ test "readLine assembles a submitted line through the Device vtable" {
 
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var editor = LineEditor.init(testing.allocator, &aw.writer);
+    var editor = LineEditor.init(testing.allocator, &aw.writer, LineEditor.test_input_bytes_max);
     defer editor.deinit();
 
-    const line = try editor.readLine(dev.device(), themes.default);
+    const line = try editor.readLine(dev.device(), Theme.default);
     try testing.expect(line != null);
     try testing.expectEqualStrings("1 + 2", line.?);
 }
@@ -81,27 +82,30 @@ test "readLine returns null when the device drains (end of input)" {
 
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var editor = LineEditor.init(testing.allocator, &aw.writer);
+    var editor = LineEditor.init(testing.allocator, &aw.writer, LineEditor.test_input_bytes_max);
     defer editor.deinit();
 
-    const line = try editor.readLine(dev.device(), themes.default);
+    const line = try editor.readLine(dev.device(), Theme.default);
     try testing.expect(line == null);
 }
 
-test "shift+enter keeps reading; the line spans the embedded newline" {
+test "shift+enter continues reading; the line spans the embedded newline" {
     var dev = Mock.init(testing.allocator, .none);
     defer dev.deinit();
     try pushKeys(&dev, "a");
-    try dev.push(.{ .key_press = .{ .codepoint = Event.key.enter, .modifiers = .{ .shift = true } } });
+    try dev.push(.{ .key_press = .{
+        .codepoint = Event.key.enter,
+        .modifiers = .{ .shift = true },
+    } });
     try pushKeys(&dev, "b");
     try dev.push(.{ .key_press = .{ .codepoint = Event.key.enter } });
 
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
-    var editor = LineEditor.init(testing.allocator, &aw.writer);
+    var editor = LineEditor.init(testing.allocator, &aw.writer, LineEditor.test_input_bytes_max);
     defer editor.deinit();
 
-    const line = try editor.readLine(dev.device(), themes.default);
+    const line = try editor.readLine(dev.device(), Theme.default);
     try testing.expect(line != null);
     try testing.expectEqualStrings("a\nb", line.?);
 }

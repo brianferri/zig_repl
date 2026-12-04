@@ -2,10 +2,10 @@
 //! it.
 
 pub const LineEditor = @import("editor/LineEditor.zig");
-pub const themes = @import("editor/theme.zig");
+pub const Theme = @import("editor/Theme.zig");
 
 test {
     _ = LineEditor;
-    _ = themes;
+    _ = Theme;
     _ = @import("editor/mock/Device.zig");
 }

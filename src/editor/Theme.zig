@@ -1,8 +1,9 @@
-//! Prompt-theme interface. A `Theme` is a *preference*; the terminal's
-//! `Color.ColorLevel` (a capability) decides how much color renders.
+//! A prompt theme, and the registry of the themes under `Theme/`. A `Theme` is a *preference*; the
+//! terminal's `Color.ColorLevel` (a capability) decides how much color renders.
 //!
-//! `Prompt` keeps visible `width` separate from emitted bytes: cursor positioning counts `width`, not the
-//! zero-width SGR escapes, so a colored prompt should not desync the cursor.
+//! `Prompt` stores its visible `width` apart from its emitted bytes: cursor positioning counts
+//! `width`, and the zero-width SGR escapes take up no columns, so a colored prompt leaves the
+//! cursor in sync.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -16,8 +17,10 @@ primary: Prompt,
 continuation: Prompt,
 palette: Palette,
 
-/// SGR reset of the foreground only, unlike the blanket `\x1b[0m`.
-const reset: []const u8 = "\x1b[39m";
+const Style = std.Io.Terminal.Style;
+
+/// SGR reset of the foreground only.
+const reset = std.fmt.comptimePrint("\x1b[{d}m", .{@backingInt(Style.Color.default)});
 
 /// A 24-bit color for a non-terminal frontend; the terminal renders via `Color`'s SGR sequences.
 pub const Rgb = struct { r: u8, g: u8, b: u8 };
@@ -41,6 +44,17 @@ pub const Color = struct {
     truecolor: []const u8,
     palette256: []const u8,
     basic: []const u8,
+
+    /// The color `rgb`, shown as the xterm 256-color palette entry `palette_index` and as `basic`
+    /// where the terminal supports fewer colors.
+    pub fn init(comptime rgb: Rgb, comptime palette_index: u8, comptime basic: Style.Color) Color {
+        return .{
+            .rgb = rgb,
+            .truecolor = std.fmt.comptimePrint("\x1b[38;2;{d};{d};{d}m", .{ rgb.r, rgb.g, rgb.b }),
+            .palette256 = std.fmt.comptimePrint("\x1b[38;5;{d}m", .{palette_index}),
+            .basic = std.fmt.comptimePrint("\x1b[{d}m", .{@backingInt(basic)}),
+        };
+    }
 
     /// The SGR sequence for `level`, or "" when uncolored. A colored level
     /// must resolve non-empty: a blank tier is a construction bug, not "no color".
@@ -84,14 +98,43 @@ pub const Prompt = struct {
     }
 };
 
+/// Every theme a frontend offers, each in its own file under `Theme/`.
+pub const registered = [_]*const Theme{
+    &@import("Theme/zig.zig").theme,
+    &@import("Theme/adwaita_dark.zig").theme,
+    &@import("Theme/catppuccin.zig").theme,
+};
+
+pub const default = registered[0];
+
+/// Writes every registered theme name, colored and comma-separated. The caller supplies any
+/// surrounding label and newline.
+pub fn writeList(w: *std.Io.Writer, level: ColorLevel) !void {
+    for (registered, 0..) |theme, index| {
+        if (index != 0) try w.writeAll(", ");
+        try theme.primary.color.write(w, theme.name, level);
+    }
+}
+
+/// The registered theme named `name`, or null when none has that name.
+pub fn byName(name: []const u8) ?*const Theme {
+    assert(name.len != 0);
+    for (registered) |theme| {
+        if (std.mem.eql(u8, theme.name, name)) return theme;
+    }
+    return null;
+}
+
 const testing = std.testing;
 
-const test_color: Color = .{
-    .rgb = .{ .r = 1, .g = 2, .b = 3 },
-    .truecolor = "\x1b[38;2;1;2;3m",
-    .palette256 = "\x1b[38;5;9m",
-    .basic = "\x1b[33m",
-};
+test "byName resolves every registered theme and rejects an unknown one" {
+    for (registered) |theme| {
+        try testing.expectEqual(theme, byName(theme.name).?);
+    }
+    try testing.expectEqual(@as(?*const Theme, null), byName("nope"));
+}
+
+const test_color: Color = .init(.{ .r = 1, .g = 2, .b = 3 }, 9, .yellow);
 
 test "Prompt.width counts visible columns, not color bytes" {
     const prompt: Prompt = .{ .text = ">>> ", .color = test_color };

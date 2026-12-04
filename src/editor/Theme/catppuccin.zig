@@ -2,12 +2,7 @@
 
 const Theme = @import("../Theme.zig");
 
-const mocha_mauve: Theme.Color = .{
-    .rgb = .{ .r = 203, .g = 166, .b = 247 },
-    .truecolor = "\x1b[38;2;203;166;247m",
-    .palette256 = "\x1b[38;5;183m",
-    .basic = "\x1b[95m",
-};
+const mocha_mauve: Theme.Color = .init(.{ .r = 203, .g = 166, .b = 247 }, 183, .bright_magenta);
 
 pub const theme: Theme = .{
     .name = "catppuccin",
