@@ -164,9 +164,11 @@ pub const Interpreter = struct {
         frame_address: u64,
     };
 
-    /// The size of the program's stack. Past it a call overflows the stack, which ends the process
-    /// as the operating system ends one (see `os.fault`).
-    const stack_bytes: u64 = 1024 * 1024;
+    /// The size of the program's stack, the size the linkers give a program's stack by default on
+    /// the targets a session runs on (see `link.Elf`, `link.Lld` and `link.Wasm`). Past it a call
+    /// overflows the stack, which ends the process as the operating system ends one (see
+    /// `os.fault`).
+    const stack_bytes: u64 = 16 * 1024 * 1024;
 
     pub fn init(gpa: std.mem.Allocator) Interpreter {
         var interpreter: Interpreter = .{
@@ -2262,13 +2264,32 @@ pub const Interpreter = struct {
     fn allocate(self: *Interpreter, pt: PerThread, ptr_ty: Type, call: *Call) Error!Pointer {
         const zcu = pt.zcu;
         const elem_ty = ptr_ty.childType(zcu);
-        const id = try self.memory.allocate(
-            .{ .local = elem_ty },
-            elem_ty.abiSize(zcu),
-            ptr_ty.ptrAlignment(zcu),
-        );
+        const size = elem_ty.abiSize(zcu);
+        const alignment = ptr_ty.ptrAlignment(zcu);
+        try self.reserveStack(pt, size, alignment);
+        const id = try self.memory.allocate(.{ .local = elem_ty }, size, alignment);
         try call.locals.append(self.arena.allocator(), id);
         return .{ .allocation = id, .address = self.memory.get(id).address };
+    }
+
+    /// Lowers the stack pointer past `size` bytes at `alignment`, as a backend places a local in
+    /// its call's frame, so the program's locals use the stack up as compiled code's do; the local
+    /// itself is an allocation of its own, which checks every access to it. The call's return
+    /// gives the space back (see `runFunc`).
+    fn reserveStack(
+        self: *Interpreter,
+        pt: PerThread,
+        size: u64,
+        alignment: compiler.InternPool.Alignment,
+    ) Error!void {
+        const line = self.line.?;
+        const stack_address = self.memory.get(try self.stackAllocation(pt)).address;
+        if (line.stack_pointer - stack_address < size) {
+            return os.fault(self.osContext(), .stack_overflow);
+        }
+        const lowered = alignment.backward(line.stack_pointer - size);
+        if (lowered < stack_address) return os.fault(self.osContext(), .stack_overflow);
+        line.stack_pointer = lowered;
     }
 
     /// The `len` bytes `ptr` addresses, in the run's arena (see `Memory.load`).
