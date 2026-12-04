@@ -16,7 +16,8 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     repl_options.addOptionPathUntracked("cache_dir", std.Build.LazyPath.cache_root.path(b, "repl-session"));
 
     const compiler = compiler_build.module(b, target, optimize);
-    const modules = createModules(b, target, optimize, compiler, repl_options_module);
+    const zig_lib = zig_dep.path("lib");
+    const modules = createModules(b, target, optimize, compiler, repl_options_module, zig_lib);
 
     const exe_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -39,7 +40,14 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     b.installArtifact(exe);
 
     const compiler_wasm = compiler_build.module(b, wasm_target, wasm_optimize);
-    const modules_wasm = createModules(b, wasm_target, wasm_optimize, compiler_wasm, repl_options_module);
+    const modules_wasm = createModules(
+        b,
+        wasm_target,
+        wasm_optimize,
+        compiler_wasm,
+        repl_options_module,
+        zig_lib,
+    );
 
     const wasm_module = b.createModule(.{
         .root_source_file = b.path("src/root_wasm.zig"),
@@ -126,13 +134,16 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
 /// The REPL's modules and the device, terminal and editor modules its drivers compose, built for
 /// `target` against `compiler`. A wasm target builds them single threaded, as it builds the
 /// compiler (see `build.compiler.module`). `options` is the REPL's `build_options`, which the
-/// tests that stand up a session read the vendored standard library's path from.
+/// tests that stand up a session read the vendored standard library's path from. `zig_lib` is the
+/// vendored compiler's lib directory, whose musl tables the editor measures characters with (see
+/// `editor/codepoint_width.zig`).
 fn createModules(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     compiler: *std.Build.Module,
     options: *std.Build.Module,
+    zig_lib: std.Build.LazyPath,
 ) struct {
     repl: *std.Build.Module,
     device: *std.Build.Module,
@@ -176,6 +187,11 @@ fn createModules(
             .{ .name = "device", .module = device },
         },
     });
+    for ([_][]const u8{ "nonspacing.h", "wide.h" }) |table| {
+        editor.addAnonymousImport(table, .{
+            .root_source_file = zig_lib.path(b, b.fmt("libc/musl/src/ctype/{s}", .{table})),
+        });
+    }
     const drivers = b.createModule(.{
         .root_source_file = b.path("src/drivers.zig"),
         .target = target,

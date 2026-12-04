@@ -1,15 +1,17 @@
 //! Multi-line REPL editor over the `terminal/` subsystem: consumes canonical `Event`s, emits one
 //! assembled input per `readLine`. Full-redraw on every state change (the whole buffer is
 //! re-emitted, the cursor repositioned via CSI). `buffer` is UTF-8, and the cursor is a byte index
-//! into it at the start of a codepoint, moved a codepoint at a time; each codepoint is drawn one
-//! column wide. A byte outside a valid UTF-8 sequence, which a paste may carry, counts as a
-//! codepoint of its own.
+//! into it at the start of a codepoint, moved a codepoint at a time. Each codepoint takes the
+//! columns a terminal gives it (see `codepoint_width`). A byte outside a valid UTF-8 sequence,
+//! which a paste may carry, counts as a codepoint of its own, one column wide, and so does a
+//! control character.
 
 const std = @import("std");
 const assert = std.debug.assert;
 const Device = @import("device").Device;
 const Event = @import("device").Event;
 const Theme = @import("Theme.zig");
+const codepoint_width = @import("codepoint_width.zig");
 const ColorLevel = @import("device").Color.ColorLevel;
 
 const LineEditor = @This();
@@ -357,26 +359,41 @@ fn replaceWithHistory(editor: *LineEditor, offset: u32) !void {
     assert(editor.cursor == editor.buffer.items.len);
 }
 
-/// The codepoints between the start of the cursor's row and the cursor.
+/// The columns between the start of the cursor's row and the cursor.
 fn currentColumn(editor: *LineEditor) u32 {
     const items = editor.buffer.items;
     var position = editor.lineStart(editor.cursor);
     var column: u32 = 0;
-    while (position < editor.cursor) : (column += 1) position = codepointEnd(items, position);
+    while (position < editor.cursor) {
+        const end = codepointEnd(items, position);
+        column += codepointColumns(items[position..end]);
+        position = end;
+    }
     return column;
 }
 
-/// Where column `column` of the row starting at byte `row_start` is: `column` codepoints in, or
-/// the row's end when it is shorter.
+/// Where column `column` of the row starting at byte `row_start` is: the first codepoint that
+/// starts at or past it, or the row's end when the row is narrower.
 fn columnPosition(editor: *const LineEditor, row_start: u32, column: u32) u32 {
+    const items = editor.buffer.items;
     const row_end = editor.lineEnd(row_start);
     var position = row_start;
     var walked: u32 = 0;
-    while (walked < column and position < row_end) : (walked += 1) {
-        position = codepointEnd(editor.buffer.items, position);
+    while (walked < column and position < row_end) {
+        const end = codepointEnd(items, position);
+        walked += codepointColumns(items[position..end]);
+        position = end;
     }
     assert(position <= row_end);
     return position;
+}
+
+/// The columns the codepoint `sequence` encodes takes (see `codepoint_width.codepointWidth`): one
+/// for a byte outside a valid UTF-8 sequence and for a codepoint that doesn't have a width.
+fn codepointColumns(sequence: []const u8) u32 {
+    assert(sequence.len > 0);
+    const codepoint = std.unicode.utf8Decode(sequence) catch return 1;
+    return codepoint_width.codepointWidth(codepoint) orelse 1;
 }
 
 /// Where the codepoint starting at byte `position` of `bytes` ends: past its UTF-8 sequence, or
@@ -474,7 +491,7 @@ fn redraw(editor: *LineEditor, theme: *const Theme, level: ColorLevel) !void {
             col = @intCast(theme.continuation.width());
         } else {
             try writer.writeAll(items[position..end]);
-            col += 1;
+            col += codepointColumns(items[position..end]);
         }
         position = end;
     }
@@ -727,7 +744,7 @@ test "a functional key in the Private-Use Area isn't inserted" {
     try testing.expectEqualStrings("", ed.buffer.items);
 }
 
-test "up and down move to the same column, counted in codepoints" {
+test "up and down move to the same column, counted in terminal columns" {
     var aw: std.Io.Writer.Allocating = .init(testing.allocator);
     defer aw.deinit();
     var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
@@ -751,6 +768,34 @@ test "redraw draws a multibyte character one column wide" {
     const column = Theme.default.primary.width() + 1;
     const expected = try std.fmt.bufPrint(&expected_buffer, "\r\x1b[{d}C", .{column});
     try testing.expect(std.mem.endsWith(u8, aw.writer.buffered(), expected));
+}
+
+test "redraw places the cursor past a wide character's two columns and a combining mark's none" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
+    defer ed.deinit();
+    _ = try ed.applyEvent(keyPress(0x4e2d)); // a CJK ideograph, two columns
+    _ = try ed.applyEvent(keyPress('e'));
+    _ = try ed.applyEvent(keyPress(0x0301)); // a combining acute accent, no column
+    try ed.redraw(Theme.default, .none);
+    var expected_buffer: [16]u8 = undefined;
+    const column = Theme.default.primary.width() + 3;
+    const expected = try std.fmt.bufPrint(&expected_buffer, "\r\x1b[{d}C", .{column});
+    try testing.expect(std.mem.endsWith(u8, aw.writer.buffered(), expected));
+}
+
+test "up and down land on the codepoint at the column, past a wide character" {
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var ed = LineEditor.init(testing.allocator, &aw.writer, test_input_bytes_max);
+    defer ed.deinit();
+    try ed.buffer.appendSlice(ed.gpa, "abcd\n\u{4e2d}x");
+    ed.cursor = 8; // past the ideograph, column 2
+    _ = try ed.applyEvent(keyPress(Event.key.up));
+    try testing.expectEqual(@as(u32, 2), ed.cursor);
+    _ = try ed.applyEvent(keyPress(Event.key.down));
+    try testing.expectEqual(@as(u32, 8), ed.cursor);
 }
 
 test "ctrl+a then ctrl+e bookend cursor across line" {
