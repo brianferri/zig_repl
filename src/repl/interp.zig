@@ -458,9 +458,12 @@ pub const Interpreter = struct {
         const arena = self.arena.allocator();
 
         // ? A return address is the address of the instruction after the call, as a backend's
-        // call instruction pushes it; a stack trace subtracts one to name the call.
+        // call instruction pushes it; a stack trace subtracts one to name the call. Wasm code
+        // doesn't have one to read, so its backend lowers `@returnAddress` to 0 (see
+        // `codegen.wasm.CodeGen.airRetAddr`).
+        const is_wasm = pt.zcu.getTarget().cpu.arch.isWasm();
         const return_address = if (line.call) |caller|
-            try self.codeAddress(pt, caller.func, caller.inst) + 1
+            if (is_wasm) 0 else try self.codeAddress(pt, caller.func, caller.inst) + 1
         else
             0;
         const call = try arena.create(Call);
@@ -2115,9 +2118,13 @@ pub const Interpreter = struct {
         };
     }
 
-    /// The function a call through `ptr` runs: the one whose code starts at its address. A pointer
-    /// anywhere else, even into a function's code, doesn't address a function to call.
+    /// The function a call through `ptr` runs: the one whose code starts at its address, or on wasm
+    /// the one at its index in the function table (see `Memory.tableIndex`). A pointer anywhere
+    /// else, even into a function's code, doesn't address a function to call.
     fn functionAt(self: *Interpreter, ptr: Pointer) ?Index {
+        if (ptr.allocation == null and self.zcu.?.getTarget().cpu.arch.isWasm()) {
+            return self.memory.tableFunction(ptr.address);
+        }
         const id = ptr.allocation orelse self.memory.find(ptr.address) orelse return null;
         if (ptr.address != self.memory.get(id).address) return null;
         return self.functionOf(id);

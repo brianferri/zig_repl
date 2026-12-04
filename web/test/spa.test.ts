@@ -65,6 +65,20 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.match(out, /Hi 42!/);
     });
 
+    await test("a function's address is its function table index, as in compiled wasm", async () => {
+        const result = await page.evaluate(async () => {
+            const { repl } = window;
+            await repl.evalLine("fn tableEntry() u8 { return 7; }");
+            const index = await repl.evalLine("@intFromPtr(&tableEntry) > 0 and @intFromPtr(&tableEntry) < 0x10000");
+            const called = await repl.evalLine("@as(*const fn () u8, @ptrFromInt(@intFromPtr(&tableEntry)))()");
+            const returnAddress = await repl.evalLine("@returnAddress()");
+            return { index, called, returnAddress };
+        });
+        assert.match(result.index, /\btrue\b/);
+        assert.match(result.called, /\b7\b/);
+        assert.match(result.returnAddress, /^0\b/);
+    });
+
     await test("the shared line editor drives typing, editing, submit, and history from key bytes", async () => {
         const result = await page.evaluate(async () => {
             const encoder = new TextEncoder();
@@ -185,9 +199,12 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
             outlined: await window.repl.outline(text)
         }), source);
         assert.ok(lowered.ok);
-        // ? The trailing expression is a function of its own, as the session runs it.
-        assert.deepEqual(lowered.functions.map((fn) => fn.name), ["add", "__repl_input"]);
-        const [add] = lowered.functions;
+        // ? The trailing expression is a function of its own, as the session runs it. Functions are
+        // listed in the order the compiler analyzes them.
+        const names = lowered.functions.map((fn) => fn.name);
+        assert.deepEqual([...names].sort(), ["__repl_input", "add"]);
+        const add = lowered.functions.find((fn) => fn.name === "add");
+        assert.ok(add);
 
         const addWrap = add.air.find((row) => row.text.includes("add_wrap("));
         assert.ok(addWrap?.span);

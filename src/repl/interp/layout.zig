@@ -290,6 +290,14 @@ pub fn pointerOf(context: Context, ptr_value: Value) Error!Memory.Pointer {
             // into a comptime allocation.
             .comptime_alloc => return error.MalformedAir,
         };
+        // ? On wasm a function's address is its index in the function table, which compiled code
+        // calls through (see `Memory.tableIndex`).
+        if (named == .nav and zcu.getTarget().cpu.arch.isWasm()) {
+            if (try navFunction(context.pt, named.nav)) |func| {
+                const index = try context.memory.tableIndex(func);
+                return .{ .allocation = null, .address = index + offset };
+            }
+        }
         const id = try namedAllocation(context, named);
         return .{ .allocation = id, .address = context.memory.get(id).address + offset };
     }
@@ -308,12 +316,11 @@ pub fn namedAllocation(context: Context, named: Memory.Origin.Named) Error!Memor
     const value: Value, const origin: Memory.Origin, const alignment: InternPool.Alignment =
         switch (named) {
             .nav => |nav| nav: {
-                try pt.ensureNavValUpToDate(nav, null);
+                if (try navFunction(pt, nav)) |func| {
+                    return namedAllocation(context, .{ .function = func });
+                }
                 const resolved = ip.getNav(nav).resolved.?;
                 const resolved_value: Value = .fromInterned(resolved.value);
-                if (Type.fromInterned(resolved.type).zigTypeTag(zcu) == .@"fn") {
-                    return namedAllocation(context, .{ .function = resolved.value });
-                }
                 const nav_origin: Memory.Origin = if (resolved.@"const")
                     .{ .constant = .{ .nav = nav } }
                 else
@@ -541,6 +548,15 @@ fn pointerValue(
     const zcu = pt.zcu;
     const memory = context.memory;
     const id = pointer.allocation orelse memory.find(pointer.address) orelse {
+        if (zcu.getTarget().cpu.arch.isWasm()) {
+            if (memory.tableFunction(pointer.address)) |func| {
+                const nav = try functionNav(zcu, func);
+                const base_addr: InternPool.Key.Ptr.BaseAddr = .{ .nav = nav };
+                const ptr: InternPool.Key.Ptr =
+                    .{ .ty = ptr_ty.toIntern(), .base_addr = base_addr, .byte_offset = 0 };
+                return .fromInterned(try pt.intern(.{ .ptr = ptr }));
+            }
+        }
         return pt.ptrIntValue(ptr_ty, pointer.address);
     };
     const allocation = memory.get(id).*;
@@ -551,11 +567,7 @@ fn pointerValue(
     const base_addr: InternPool.Key.Ptr.BaseAddr = switch (allocation.origin) {
         .constant => |base| base,
         .global => |nav| .{ .nav = nav },
-        .function => |func| .{ .nav = switch (zcu.intern_pool.indexToKey(func)) {
-            .func => |info| info.owner_nav,
-            .@"extern" => |info| info.owner_nav,
-            else => return error.MalformedAir,
-        } },
+        .function => |func| .{ .nav = try functionNav(zcu, func) },
         .local, .mapping, .stack => local: {
             // * A mapping and the stack store untyped bytes, so they read back as an array of
             // them.
@@ -582,6 +594,24 @@ fn pointerValue(
     const ptr: InternPool.Key.Ptr =
         .{ .ty = ptr_ty.toIntern(), .base_addr = base_addr, .byte_offset = byte_offset };
     return .fromInterned(try pt.intern(.{ .ptr = ptr }));
+}
+
+/// The declaration a function or extern is the value of, which a pointer to it is based on.
+fn functionNav(zcu: *compiler.Zcu, func: InternPool.Index) Error!InternPool.Nav.Index {
+    return switch (zcu.intern_pool.indexToKey(func)) {
+        .func => |info| info.owner_nav,
+        .@"extern" => |info| info.owner_nav,
+        else => error.MalformedAir,
+    };
+}
+
+/// The function `nav`'s value is, null when its value isn't a function.
+fn navFunction(pt: PerThread, nav: InternPool.Nav.Index) Error!?InternPool.Index {
+    const zcu = pt.zcu;
+    try pt.ensureNavValUpToDate(nav, null);
+    const resolved = zcu.intern_pool.getNav(nav).resolved.?;
+    if (Type.fromInterned(resolved.type).zigTypeTag(zcu) != .@"fn") return null;
+    return resolved.value;
 }
 
 /// The pointer type a local of type `ty` is allocated behind.
