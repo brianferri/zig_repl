@@ -107,9 +107,11 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         const result = await page.evaluate(async () => {
             const encoder = new TextEncoder();
             const { repl } = window;
+            const clear = "\x01\x0b"; // Ctrl+A then Ctrl+K: the line an earlier test left is cut
+            await repl.feed(encoder.encode(clear));
             const typed = await repl.feed(encoder.encode("é\u{1f600}x"));
             const moved = await repl.feed(encoder.encode("\x1b[D")); // Left past "x"
-            await repl.feed(encoder.encode("\x1b[F\x7f\x7f\x7f")); // End, then clear the line
+            await repl.feed(encoder.encode(clear));
             return { typed, moved };
         });
         assert.equal(result.typed.buffer, "é\u{1f600}x");
