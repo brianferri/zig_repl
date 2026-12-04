@@ -12,11 +12,10 @@
 //! Every MIR and assembly instruction also carries the span its AIR instruction has, so a view
 //! colors each instruction by the source it came from.
 //!
-//! The capture hook hands over each function's AIR just before the backend's own codegen task
-//! takes it. The recording repeats that task's steps on a copy (see
-//! `Zcu.PerThread.runCodegenInner`): legalize, analyze liveness, generate MIR. A self-hosted
-//! backend runs on a separate thread (see `Zcu.Feature.separate_thread`), which means generating
-//! MIR only reads analysis state, so the copy lowers exactly as the original does.
+//! The AIR capture hook hands over each function's AIR as analysis finishes it, when the sources of
+//! its instructions are known (see `capture`). The backend's own codegen task then legalizes it,
+//! analyzes its liveness and generates its MIR, and the codegen capture hook hands over what that
+//! task made (see `generated` and `Zcu.PerThread.runCodegenInner`).
 
 const std = @import("std");
 const compiler = @import("compiler");
@@ -26,7 +25,7 @@ const InternPool = compiler.InternPool;
 const Sema = compiler.Sema;
 const Zcu = compiler.Zcu;
 const codegen = compiler.codegen;
-const zir_source = @import("front/zir_source.zig");
+const air_source = @import("front.zig").air_source;
 const explore = @import("explore.zig");
 
 pub const x86_64 = @import("lowering/x86_64.zig");
@@ -35,11 +34,10 @@ const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const assert = std.debug.assert;
 
-/// A byte range of the program's source.
-pub const Span = struct {
-    lo: u32,
-    hi: u32,
-};
+pub const Span = air_source.Span;
+
+const Source = air_source.Source;
+const frames_max = air_source.frames_max;
 
 pub const AirRow = struct {
     /// The instruction's index, null for a row that names a branch of the instruction above it.
@@ -93,9 +91,28 @@ pub const BackendRows = struct {
 pub const Lowering = struct {
     arena: std.heap.ArenaAllocator,
     functions: std.ArrayList(Function),
+    /// Each captured function's sources and its place in `functions`, recorded as analysis hands
+    /// over its AIR (see `capture`), for when the backend generates it (see `generated`).
+    captured: std.AutoHashMapUnmanaged(InternPool.Index, Captured),
+    /// The captured functions the backend hasn't generated yet.
+    pending: u32,
+    /// Analysis captures on its thread while the backend generates functions on others, several at
+    /// once (see `Zcu.CodegenTaskPool`), so each takes the lowering under this.
+    mutex: std.Io.Mutex,
+
+    const Captured = struct {
+        sources: []?Source,
+        function_index: u32,
+    };
 
     pub fn init(gpa: Allocator) Lowering {
-        return .{ .arena = .init(gpa), .functions = .empty };
+        return .{
+            .arena = .init(gpa),
+            .functions = .empty,
+            .captured = .empty,
+            .pending = 0,
+            .mutex = .init,
+        };
     }
 
     pub fn deinit(lowering: *Lowering) void {
@@ -103,8 +120,10 @@ pub const Lowering = struct {
         lowering.* = undefined;
     }
 
-    /// Writes `{"functions": [...]}`, each function with its three stages as arrays of rows.
+    /// Writes `{"functions": [...]}`, each function with its three stages as arrays of rows. The
+    /// compile finished, so the backend generated every function analysis handed over.
     pub fn writeJson(lowering: *const Lowering, w: *Writer) Writer.Error!void {
+        assert(lowering.pending == 0);
         try std.json.Stringify.value(.{ .functions = lowering.functions.items }, .{}, w);
     }
 
@@ -125,16 +144,18 @@ fn translateSpan(view: explore.View, span: ?Span) ?Span {
     return .{ .lo = moved.start, .hi = moved.end };
 }
 
-/// The lowering the capture hook adds to while the explorer compiles its program, and null
-/// otherwise. The compiler analyzes on one thread, so captures arrive one at a time.
+/// The lowering the hooks add to while the explorer compiles its program, and null otherwise.
 pub var active: ?*Lowering = null;
 
-/// The nested bodies an origin is followed through; bodies nested deeper share the deepest one's
-/// origin.
-const frames_max = 256;
+/// The MIR-origin hook, which records into `active` (see `codegen.mir_origin_hook`).
+pub const mir_origin_hook: codegen.MirOriginHook = .{
+    .enter = mirEnter,
+    .inst = mirInst,
+    .leave = mirLeave,
+};
 
-/// Records `func_index` into `active` when there is one and the function belongs to the root file.
-/// Reads `air` and leaves it to the backend, which owns it.
+/// Records the sources of `func_index`'s AIR into `active` when there is one and the function
+/// belongs to the root file. Reads `air` and leaves it to the backend, which owns it.
 pub fn capture(
     pt: Zcu.PerThread,
     func_index: InternPool.Index,
@@ -143,46 +164,66 @@ pub fn capture(
 ) Allocator.Error!void {
     const lowering = active orelse return;
     const zcu = pt.zcu;
-    const gpa = zcu.gpa;
-    const ip = &zcu.intern_pool;
     const nav = zcu.funcInfo(func_index).owner_nav;
     const root_file = zcu.module_roots.get(zcu.main_mod).?.unwrap().?;
     if (zcu.navFileScopeIndex(nav) != root_file) return;
+
+    lowering.mutex.lockUncancelable(zcu.comp.io);
+    defer lowering.mutex.unlock(zcu.comp.io);
     const arena = lowering.arena.allocator();
-
-    // ? Analysis appended these, and legalization appends its own after them.
-    const sources = try airSources(arena, zcu, root_file, func_index, air, air_origins);
-
-    var copy: Air = .{
-        .instructions = (try air.instructions.toMultiArrayList().clone(gpa)).slice(),
-        .extra = .empty,
-    };
-    defer copy.deinit(gpa);
-    copy.extra = try air.extra.clone(gpa);
-    if (codegen.legalizeFeatures(pt, nav)) |features| try copy.legalize(pt, features);
-    var liveness: ?Air.Liveness = null;
-    defer if (liveness) |*analyzed| analyzed.deinit(gpa);
-    if (codegen.wantsLiveness(pt, nav)) liveness = try Air.Liveness.analyze(zcu, copy, ip);
-
-    const air_spans = try arena.alloc(?Span, copy.instructions.len);
-    @memset(air_spans, null);
-    var function: Function = .{
+    // ? Analysis appended these, and legalization appends its own after them (see `airRows`).
+    const sources = try air_source.airSources(arena, zcu, root_file, func_index, air, air_origins);
+    // ? The function takes its place now, so the functions stay in analysis order whichever the
+    // backend finishes first.
+    const ip = &zcu.intern_pool;
+    try lowering.functions.ensureUnusedCapacity(arena, 1);
+    try lowering.captured.ensureUnusedCapacity(arena, 1);
+    const function_index: u32 = @intCast(lowering.functions.items.len);
+    lowering.functions.appendAssumeCapacity(.{
         .name = try arena.dupe(u8, ip.getNav(nav).name.toSlice(ip)),
-        .air = try airRows(arena, gpa, zcu, copy, liveness, sources, air_spans),
+        .air = &.{},
         .mir = &.{},
         .assembly = &.{},
-    };
+    });
+    const entry = lowering.captured.getOrPutAssumeCapacity(func_index);
+    // ? A codegen compile runs one update without incremental analysis, which analyzes each
+    // function body once (see `codegen.compile`).
+    assert(!entry.found_existing);
+    entry.value_ptr.* = .{ .sources = sources, .function_index = function_index };
+    lowering.pending += 1;
+}
 
-    var mir_events: MirEvents = .{};
-    defer mir_events.list.deinit(gpa);
-    mir_events_active = &mir_events;
-    codegen.mir_origin_hook = .{ .enter = mirEnter, .inst = mirInst, .leave = mirLeave };
-    const lf = zcu.comp.bin_file.?;
-    const generated = codegen.generateFunction(lf, pt, func_index, &copy, &liveness);
-    codegen.mir_origin_hook = null;
-    mir_events_active = null;
+/// Records what the backend generated for `func_index` into `active`, when there is one and
+/// `capture` recorded the function (see `Zcu.PerThread.codegen_capture_hook`). `air` is legalized.
+pub fn generated(
+    pt: Zcu.PerThread,
+    func_index: InternPool.Index,
+    air: *const Air,
+    liveness: *const ?Air.Liveness,
+    result: *const codegen.Error!codegen.AnyMir,
+) Allocator.Error!void {
+    const lowering = active orelse return;
+    // ? The origin hook recorded this function's events on this thread, which generated it.
+    defer mir_events.list.clearAndFree(lowering.arena.child_allocator);
+    defer x86_64.clearMirTexts(lowering.arena.child_allocator);
+    assert(mir_events.reserved == 0);
+    const zcu = pt.zcu;
+    const gpa = zcu.gpa;
+    const nav = zcu.funcInfo(func_index).owner_nav;
 
-    var any_mir = generated catch |err| {
+    lowering.mutex.lockUncancelable(zcu.comp.io);
+    defer lowering.mutex.unlock(zcu.comp.io);
+    const captured = lowering.captured.get(func_index) orelse return;
+    const function = &lowering.functions.items[captured.function_index];
+    assert(function.air.len == 0);
+    lowering.pending -= 1;
+    const arena = lowering.arena.allocator();
+
+    const air_spans = try arena.alloc(?Span, air.instructions.len);
+    @memset(air_spans, null);
+    function.air = try airRows(arena, gpa, zcu, air.*, liveness.*, captured.sources, air_spans);
+
+    const any_mir = result.* catch |err| {
         const message: []const u8 = switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Canceled => "the compilation was canceled",
@@ -196,27 +237,30 @@ pub fn capture(
             .span = null,
         };
         function.mir = try arena.dupe(MirRow, &.{row});
-        try lowering.functions.append(arena, function);
         return;
     };
-    defer any_mir.deinit(zcu);
 
-    const backend_rows = try x86_64.rows(
-        arena,
-        gpa,
-        pt,
-        func_index,
-        &any_mir.x86_64,
-        mir_events.list.items,
-        air_spans,
-    );
+    // ? Each backend generates its own MIR (see `codegen.AnyMir.tag`), and the explorer lowers
+    // for the backends listed here alone (see `wasm.replLower`).
+    const target = &zcu.navFileScope(nav).mod.?.resolved_target.result;
+    const events = mir_events.list.items;
+    const backend_rows = switch (std.zig.compilerBackend(target, false)) {
+        .stage2_x86_64 => try x86_64.rows(
+            arena,
+            gpa,
+            pt,
+            func_index,
+            &any_mir.x86_64,
+            events,
+            air_spans,
+        ),
+        else => unreachable,
+    };
     function.mir = backend_rows.mir;
     function.assembly = backend_rows.assembly;
-    try lowering.functions.append(arena, function);
 }
 
-/// Takes back the message a failed generation stored for `nav`, so the backend's own codegen task
-/// stores and reports its failure (see `Zcu.codegenFailMsg`, which stores one message per nav).
+/// The message the failed generation of `nav` stored (see `Zcu.codegenFailMsg`).
 fn codegenFailure(
     arena: Allocator,
     zcu: *Zcu,
@@ -225,115 +269,8 @@ fn codegenFailure(
     const comp = zcu.comp;
     comp.mutex.lockUncancelable(comp.io);
     defer comp.mutex.unlock(comp.io);
-    const entry = zcu.failed_codegen.fetchSwapRemove(nav) orelse return "the backend failed";
-    defer entry.value.destroy(zcu.gpa);
-    return arena.dupe(u8, entry.value.msg);
-}
-
-/// An instruction's source: its span and the ZIR instruction it came from.
-const Source = struct {
-    span: Span,
-    zir: u32,
-};
-
-/// The source of each instruction analysis appended, from `air_origins`. An instruction takes the
-/// innermost ZIR instruction with a position in the root file: one from another file, as in an
-/// inlined call into the standard library, or without a position, takes the instruction its body
-/// belongs to. An `arg` names its parameter directly.
-fn airSources(
-    arena: Allocator,
-    zcu: *Zcu,
-    root_file: Zcu.File.Index,
-    func_index: InternPool.Index,
-    air: Air,
-    air_origins: []const Sema.AirOrigin,
-) Allocator.Error![]?Source {
-    const sources = try arena.alloc(?Source, air.instructions.len);
-    @memset(sources, null);
-
-    var frames: [frames_max]?Source = undefined;
-    var frames_len: u32 = 0;
-    var frames_untracked: u32 = 0;
-    for (air_origins, 0..) |origin, origin_index| {
-        switch (origin.event) {
-            .enter => if (frames_len == frames_max) {
-                frames_untracked += 1;
-            } else {
-                frames[frames_len] = null;
-                frames_len += 1;
-            },
-            .inst => |at| if (frames_untracked == 0) {
-                assert(frames_len > 0);
-                frames[frames_len - 1] = zirSource(zcu, root_file, at.baseline, at.inst);
-            },
-            .leave => if (frames_untracked > 0) {
-                frames_untracked -= 1;
-            } else {
-                assert(frames_len > 0);
-                frames_len -= 1;
-            },
-        }
-        const end = if (origin_index + 1 < air_origins.len)
-            air_origins[origin_index + 1].air_len
-        else
-            air.instructions.len;
-        const source = innermost(frames[0..frames_len]);
-        for (sources[origin.air_len..end]) |*slot| slot.* = source;
-    }
-
-    const tags = air.instructions.items(.tag);
-    const datas = air.instructions.items(.data);
-    for (tags, datas, sources) |tag, data, *slot| {
-        if (tag != .arg) continue;
-        slot.* = paramSource(zcu, root_file, func_index, data.arg.zir_param_index);
-    }
-    return sources;
-}
-
-fn innermost(frames: []const ?Source) ?Source {
-    var index = frames.len;
-    while (index > 0) {
-        index -= 1;
-        if (frames[index]) |source| return source;
-    }
-    return null;
-}
-
-/// The source of instruction `inst`, whose offsets are relative to `baseline`, when it has a
-/// position in the root file.
-fn zirSource(
-    zcu: *Zcu,
-    root_file: Zcu.File.Index,
-    baseline: Zcu.LazySrcLoc.Baseline,
-    inst: std.zig.Zir.Inst.Index,
-) ?Source {
-    const file_index, const base = baseline.resolve(zcu) orelse return null;
-    if (file_index != root_file) return null;
-    const file = zcu.fileByIndex(file_index);
-    const tree = file.getTree(zcu) catch return null;
-    const zir = file.zir.?;
-    const span = zir_source.span(zir, tree, base, inst) orelse return null;
-    return .{ .span = .{ .lo = span.start, .hi = span.end }, .zir = @backingInt(inst) };
-}
-
-/// The source of parameter `param_index` of `func_index`, the `param` instruction of its
-/// declaration (see `Zir.getFnInfo`).
-fn paramSource(
-    zcu: *Zcu,
-    root_file: Zcu.File.Index,
-    func_index: InternPool.Index,
-    param_index: u32,
-) ?Source {
-    const ip = &zcu.intern_pool;
-    const func = zcu.funcInfo(func_index);
-    const body = func.zirBodyInstUnordered(ip).resolveFull(ip) orelse return null;
-    if (body.file != root_file) return null;
-    const zir = zcu.fileByIndex(body.file).zir.?;
-    const fn_info = zir.getFnInfo(body.inst);
-    if (param_index >= fn_info.param_body.len) return null;
-    const nav = ip.getNav(func.owner_nav);
-    const baseline: Zcu.LazySrcLoc.Baseline = .{ .inst = nav.analysis.?.zir_index, .node = .main };
-    return zirSource(zcu, root_file, baseline, fn_info.param_body[param_index]);
+    const message = zcu.failed_codegen.get(nav) orelse return "the backend failed";
+    return arena.dupe(u8, message.msg);
 }
 
 /// The AIR in body order, one row per instruction, with a row naming each branch of a
@@ -496,7 +433,7 @@ fn instBodies(
 /// The origin hook's entries for the function being generated, in the shape of `Sema.AirOrigin`.
 const MirEvents = struct {
     list: std.ArrayList(MirEvent) = .empty,
-    /// The unused capacity held for the `leave` entries of the bodies being generated.
+    /// The unused capacity reserved for the `leave` entries of the bodies being generated.
     reserved: u32 = 0,
 };
 
@@ -509,29 +446,32 @@ pub const MirEvent = struct {
     },
 };
 
-/// The entries the origin hook appends to while `capture` generates MIR on this thread.
-var mir_events_active: ?*MirEvents = null;
+/// The origin hook's entries for the function this thread generates. The backend generates a
+/// function on one thread from start to finish, and several functions at once on different threads
+/// (see `Zcu.CodegenTaskPool`), so each thread records its own, and `generated`, which runs on the
+/// same thread when the function is done, takes them.
+threadlocal var mir_events: MirEvents = .{};
 
 fn mirEnter(mir_len: u32) Allocator.Error!void {
-    const events = mir_events_active.?;
-    const gpa = active.?.arena.child_allocator;
-    try events.list.ensureUnusedCapacity(gpa, events.reserved + 2);
-    events.list.appendAssumeCapacity(.{ .mir_len = mir_len, .event = .enter });
-    events.reserved += 1;
+    const lowering = active orelse return;
+    const gpa = lowering.arena.child_allocator;
+    try mir_events.list.ensureUnusedCapacity(gpa, mir_events.reserved + 2);
+    mir_events.list.appendAssumeCapacity(.{ .mir_len = mir_len, .event = .enter });
+    mir_events.reserved += 1;
 }
 
 fn mirInst(mir_len: u32, inst: Air.Inst.Index) Allocator.Error!void {
-    const events = mir_events_active.?;
-    const gpa = active.?.arena.child_allocator;
-    try events.list.ensureUnusedCapacity(gpa, events.reserved + 1);
-    events.list.appendAssumeCapacity(.{ .mir_len = mir_len, .event = .{ .inst = inst } });
+    const lowering = active orelse return;
+    const gpa = lowering.arena.child_allocator;
+    try mir_events.list.ensureUnusedCapacity(gpa, mir_events.reserved + 1);
+    mir_events.list.appendAssumeCapacity(.{ .mir_len = mir_len, .event = .{ .inst = inst } });
 }
 
 fn mirLeave(mir_len: u32) void {
-    const events = mir_events_active.?;
-    assert(events.reserved > 0);
-    events.reserved -= 1;
-    events.list.appendAssumeCapacity(.{ .mir_len = mir_len, .event = .leave });
+    if (active == null) return;
+    assert(mir_events.reserved > 0);
+    mir_events.reserved -= 1;
+    mir_events.list.appendAssumeCapacity(.{ .mir_len = mir_len, .event = .leave });
 }
 
 /// The AIR instruction each of the `mir_len` MIR instructions came from, from the origin hook's

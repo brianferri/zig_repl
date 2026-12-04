@@ -16,9 +16,9 @@ const Ast = std.zig.Ast;
 const Zir = std.zig.Zir;
 const Json = std.json.Stringify;
 
-const InputShape = @import("front/InputShape.zig");
-const ZirWalk = @import("front/ZirWalk.zig");
-const zir_source = @import("front/zir_source.zig");
+const front = @import("front.zig");
+const InputShape = front.InputShape;
+const zir_source = front.zir_source;
 
 /// Maps a parsed span back to the original snippet. Each region is a run of the snippet's bytes
 /// copied into the parsed source; a span outside every region (the injected wrapper) is dropped.
@@ -41,14 +41,18 @@ pub const View = struct {
     }
 };
 
-/// The declaration an expression is wrapped in, ahead of the expression.
-const wrapper_prefix = "const " ++ InputShape.expression_decl_name ++ " =\n";
+/// The name of the function an expression is written as (see `InputShape.ExpressionSource`).
+const expression_name = "__repl_input";
 
-/// The source a snippet is parsed and compiled as, and the regions of it the snippet's bytes fill.
+/// The source a snippet is parsed and compiled as, and the regions of it the snippet's bytes fill:
+/// its declarations, and its expression twice, as the function's body and as its result type (see
+/// `InputShape.ExpressionSource`).
 pub const Prepared = struct {
     src: [:0]u8,
-    regions_buffer: [2]View.Region,
+    regions_buffer: [3]View.Region,
     regions_len: u8,
+    /// The leading regions, which hold each of the snippet's bytes once.
+    syntax_regions_len: u8,
 
     pub fn deinit(prepared: *Prepared, gpa: std.mem.Allocator) void {
         gpa.free(prepared.src);
@@ -58,74 +62,85 @@ pub const Prepared = struct {
     pub fn view(prepared: *const Prepared) View {
         return .{ .regions = prepared.regions_buffer[0..prepared.regions_len] };
     }
+
+    /// The regions the snippet's syntax tree is read from, so each of its nodes appears once.
+    pub fn syntaxView(prepared: *const Prepared) View {
+        return .{ .regions = prepared.regions_buffer[0..prepared.syntax_regions_len] };
+    }
 };
 
 pub fn prepare(gpa: std.mem.Allocator, snippet: []const u8) !Prepared {
     if (try InputShape.splitTrailingExpr(gpa, snippet)) |split| {
         const decls_at: u32 = @intCast(@intFromPtr(split.decls.ptr) - @intFromPtr(snippet.ptr));
         const expr_at: u32 = @intCast(@intFromPtr(split.expr.ptr) - @intFromPtr(snippet.ptr));
-        const src = try std.fmt.allocPrintSentinel(
-            gpa,
-            "{s}\n{s}{s}\n;",
-            .{ split.decls, wrapper_prefix, split.expr },
-            0,
-        );
-        const expr_source: u32 = @intCast(split.decls.len + 1 + wrapper_prefix.len);
-        return .{ .src = src, .regions_len = 2, .regions_buffer = .{
-            .{ .source = 0, .snippet = decls_at, .len = @intCast(split.decls.len) },
-            .{ .source = expr_source, .snippet = expr_at, .len = @intCast(split.expr.len) },
-        } };
+        return prepareExpression(gpa, split.decls, decls_at, split.expr, expr_at);
     }
 
-    const shape = InputShape.shapeOf(gpa, snippet) catch .declaration;
-    switch (shape) {
-        .expression => {
-            const src = try std.fmt.allocPrintSentinel(
-                gpa,
-                "{s}{s}\n;",
-                .{ wrapper_prefix, snippet },
-                0,
-            );
-            const region: View.Region = .{
-                .source = wrapper_prefix.len,
-                .snippet = 0,
-                .len = @intCast(snippet.len),
-            };
-            return .{ .src = src, .regions_len = 1, .regions_buffer = .{ region, undefined } };
-        },
+    switch (try InputShape.shapeOf(gpa, snippet)) {
+        .expression => return prepareExpression(gpa, "", 0, snippet, 0),
         .declaration => {
-            const src = try gpa.allocSentinel(u8, snippet.len, 0);
-            @memcpy(src, snippet);
+            const src = try gpa.dupeSentinel(u8, snippet, 0);
             const region: View.Region = .{
                 .source = 0,
                 .snippet = 0,
                 .len = @intCast(snippet.len),
             };
-            return .{ .src = src, .regions_len = 1, .regions_buffer = .{ region, undefined } };
+            const regions_buffer: [3]View.Region = .{ region, undefined, undefined };
+            return .{
+                .src = src,
+                .regions_len = 1,
+                .syntax_regions_len = 1,
+                .regions_buffer = regions_buffer,
+            };
         },
     }
+}
+
+/// The source of `decls`, at `decls_at` in the snippet, followed on a line of its own by the
+/// expression `expr`, at `expr_at`, written as the session writes an expression line.
+fn prepareExpression(
+    gpa: std.mem.Allocator,
+    decls: []const u8,
+    decls_at: u32,
+    expr: []const u8,
+    expr_at: u32,
+) !Prepared {
+    var expression_source: InputShape.ExpressionSource = try .init(gpa, expression_name, expr);
+    defer expression_source.deinit(gpa);
+    const pieces: []const []const u8 = &.{ decls, "\n", expression_source.text };
+    const src = try std.mem.concatWithSentinel(gpa, u8, pieces, 0);
+    const expression_at: u32 = @intCast(decls.len + 1);
+    const result_at = expression_at + expression_source.expr_starts[0];
+    const body_at = expression_at + expression_source.expr_starts[1];
+    const expr_len: u32 = @intCast(expr.len);
+    return .{ .src = src, .regions_len = 3, .syntax_regions_len = 2, .regions_buffer = .{
+        .{ .source = 0, .snippet = decls_at, .len = @intCast(decls.len) },
+        .{ .source = body_at, .snippet = expr_at, .len = expr_len },
+        .{ .source = result_at, .snippet = expr_at, .len = expr_len },
+    } };
 }
 
 /// Outlines `snippet` as JSON `{ source, ast, zir }`. The arrays are empty on a parse failure; the
 /// zir array is empty when lowering reports compile errors.
 pub fn writeJson(gpa: std.mem.Allocator, snippet: []const u8, w: *std.Io.Writer) !void {
     const deep = try InputShape.exceedsNestingDepth(gpa, snippet);
-    if (deep) return emitEmpty(w, "input nests too deeply");
+    if (deep) return emitEmpty(w, "input " ++ InputShape.nesting_depth_exceeded);
 
     var prepared = try prepare(gpa, snippet);
     defer prepared.deinit(gpa);
-    return emit(gpa, w, snippet, prepared.src, prepared.view());
+    return emit(gpa, w, snippet, &prepared);
 }
 
-/// Parses and lowers `src`, emitting the outline for `snippet`: its syntax tree (see `emitAst`) and
-/// every ZIR instruction in index order (see `emitZir`).
+/// Parses and lowers the prepared source, emitting the outline for `snippet`: its syntax tree (see
+/// `emitAst`) and every ZIR instruction in index order (see `emitZir`).
 fn emit(
     gpa: std.mem.Allocator,
     w: *std.Io.Writer,
     snippet: []const u8,
-    src: [:0]const u8,
-    view: View,
+    prepared: *const Prepared,
 ) !void {
+    const src = prepared.src;
+    const view = prepared.view();
     var tree = try Ast.parse(gpa, src, .{ .mode = .zig });
     defer tree.deinit(gpa);
     if (tree.errors.len != 0) return emitEmpty(w, "parse error");
@@ -140,7 +155,7 @@ fn emit(
 
     try json.objectField("ast");
     try json.beginArray();
-    try emitAst(gpa, &json, &tree, view);
+    try emitAst(gpa, &json, &tree, prepared.syntaxView());
     try json.endArray();
 
     try json.objectField("zir");
@@ -151,6 +166,23 @@ fn emit(
     try json.endObject();
 }
 
+/// Writes ZIR instruction `inst`, whose source offsets are relative to `base`, as `%N tag(...)`,
+/// the line the compiler's ZIR printer gives it (see `print_zir.renderSingleInstruction`).
+pub fn renderInstruction(
+    gpa: std.mem.Allocator,
+    zir: Zir,
+    inst: Zir.Inst.Index,
+    base: std.zig.Ast.Node.Index,
+    writer: *std.Io.Writer,
+) !void {
+    // ? The printer reads only the file's tree and ZIR. Without a tree it leaves out the source
+    // positions, which a row's range shows.
+    var file: compiler.Zcu.File = undefined;
+    file.tree = null;
+    file.zir = zir;
+    try compiler.print_zir.renderSingleInstruction(gpa, inst, &file, base, 0, writer);
+}
+
 /// Writes each ZIR instruction as `{ id, tag, text, debug, lo, hi }`: its index, its tag, the line
 /// the compiler's ZIR printer gives it (see `print_zir.renderSingleInstruction`), whether it only
 /// tells the debugger something (see `debugOnly`), and its source range in the snippet, when it
@@ -159,23 +191,18 @@ fn emitZir(gpa: std.mem.Allocator, json: *Json, tree: *const Ast, zir: Zir, view
     const bases = try gpa.alloc(?Ast.Node.Index, zir.instructions.len);
     defer gpa.free(bases);
     @memset(bases, null);
-    var sink: BaseSink = .{ .bases = bases };
-    try ZirWalk.walk(BaseSink, zir, &sink);
-
-    // ? The printer reads only the file's tree and ZIR. Without a tree it leaves out the source
-    // positions, which the row's range shows.
-    var file: compiler.Zcu.File = undefined;
-    file.tree = null;
-    file.zir = zir;
+    try compiler.print_zir.visitAll(gpa, zir, .{ .context = bases.ptr, .visit = recordBase });
 
     var text: std.Io.Writer.Allocating = .init(gpa);
     defer text.deinit();
     const tags = zir.instructions.items(.tag);
     for (bases, tags, 0..) |base_found, tag, index| {
         const inst: Zir.Inst.Index = @fromBackingInt(@intCast(index));
+        // ? An instruction the printer doesn't reach isn't in any body, so it doesn't have a span;
+        // the printer writes it without source positions, whatever its base.
         const base = base_found orelse .root;
         text.clearRetainingCapacity();
-        try compiler.print_zir.renderSingleInstruction(gpa, inst, &file, base, 0, &text.writer);
+        try renderInstruction(gpa, zir, inst, base, &text.writer);
         try json.beginObject();
         try json.objectField("id");
         try json.write(index);
@@ -185,7 +212,10 @@ fn emitZir(gpa: std.mem.Allocator, json: *Json, tree: *const Ast, zir: Zir, view
         try json.write(std.mem.trimEnd(u8, text.written(), " "));
         try json.objectField("debug");
         try json.write(debugOnly(zir, inst));
-        const parsed = zir_source.span(zir, tree, base, inst);
+        const parsed = if (base_found) |found_base|
+            zir_source.span(zir, tree, found_base, inst)
+        else
+            null;
         const span = if (parsed) |found|
             view.translate(.{ .start = found.start, .end = found.end })
         else
@@ -211,43 +241,16 @@ fn debugOnly(zir: Zir, inst: Zir.Inst.Index) bool {
     };
 }
 
-/// A `ZirWalk` sink recording the node each instruction's source offsets are relative to.
-const BaseSink = struct {
-    bases: []?Ast.Node.Index,
-
-    pub fn openDeclaration(sink: *BaseSink, decl_inst: Zir.Inst.Index, base: Ast.Node.Index) !void {
-        sink.bases[@backingInt(decl_inst)] = base;
-    }
-
-    pub fn closeDeclaration(sink: *BaseSink) !void {
-        _ = sink;
-    }
-
-    pub fn openSection(sink: *BaseSink, label: []const u8) !void {
-        _ = sink;
-        _ = label;
-    }
-
-    pub fn closeSection(sink: *BaseSink) !void {
-        _ = sink;
-    }
-
-    pub fn openInstruction(
-        sink: *BaseSink,
-        inst: Zir.Inst.Index,
-        tag: Zir.Inst.Tag,
-        data: Zir.Inst.Data,
-        base: Ast.Node.Index,
-    ) !void {
-        _ = tag;
-        _ = data;
-        sink.bases[@backingInt(inst)] = base;
-    }
-
-    pub fn closeInstruction(sink: *BaseSink) !void {
-        _ = sink;
-    }
-};
+/// Records the node `inst`'s source offsets are relative to into the bases `context` points to,
+/// one per instruction (see `print_zir.Visitor`).
+fn recordBase(
+    context: *anyopaque,
+    inst: Zir.Inst.Index,
+    base: Ast.Node.Index,
+) std.mem.Allocator.Error!void {
+    const bases: [*]?Ast.Node.Index = @ptrCast(@alignCast(context));
+    bases[@backingInt(inst)] = base;
+}
 
 /// Emit an empty `{ source, ast, zir }` outline, optionally carrying an `error` field for a failure
 /// whose outline is empty.
@@ -359,6 +362,47 @@ fn outlineParsed(snippet: []const u8) !std.json.Parsed(TestOutline) {
 fn zirFind(nodes: []const TestZirNode, tag: []const u8) ?TestZirNode {
     for (nodes) |node| if (std.mem.eql(u8, node.tag, tag)) return node;
     return null;
+}
+
+test "the compiler's ZIR printer reaches every instruction, a declaration with its own node" {
+    const source =
+        \\const S = struct {
+        \\    x: u32 = 1,
+        \\    fn f(a: u32) u32 {
+        \\        var b = a;
+        \\        b += 1;
+        \\        return if (b > 2) b else blk: { defer b = 0; break :blk 3; };
+        \\    }
+        \\};
+        \\comptime {
+        \\    _ = S.f(2);
+        \\}
+    ;
+    var tree = try Ast.parse(testing.allocator, source, .{ .mode = .zig });
+    defer tree.deinit(testing.allocator);
+    var zir = try std.zig.AstGen.generate(testing.allocator, tree);
+    defer zir.deinit(testing.allocator);
+    try testing.expect(!zir.hasCompileErrors());
+
+    const bases = try testing.allocator.alloc(?Ast.Node.Index, zir.instructions.len);
+    defer testing.allocator.free(bases);
+    @memset(bases, null);
+    try compiler.print_zir.visitAll(
+        testing.allocator,
+        zir,
+        .{ .context = bases.ptr, .visit = recordBase },
+    );
+
+    for (bases, 0..) |base, index| {
+        if (base == null) std.debug.print("instruction %{d} wasn't reached\n", .{index});
+        try testing.expect(base != null);
+    }
+    for (zir.typeDecls(.main_struct_inst)) |decl_inst| {
+        try testing.expectEqual(
+            zir.getDeclaration(decl_inst).src_node,
+            bases[@backingInt(decl_inst)].?,
+        );
+    }
 }
 
 test "the ZIR lists every instruction in index order with the compiler's printed line" {

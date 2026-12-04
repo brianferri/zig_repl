@@ -1,7 +1,7 @@
 //! The MIR and assembly rows of a function the x86_64 backend generated.
 //!
-//! - MIR prints as the backend's own debug printer shows it (see `formatMir`): each instruction
-//!   as what it lowers to, each pseudo-instruction by name and data.
+//! - MIR prints as the backend's own debug printer shows it (see `CodeGen.formatWipMir`): each
+//!   instruction as what it lowers to, each pseudo-instruction by name and data.
 //! - Assembly is what `Lower` produces from each MIR instruction, in the order Emit encodes it,
 //!   with a label (`.L12:`) before each jump target and the symbol each relocation refers to. Emit
 //!   encodes a symbol reference in the form its relocation needs, which can differ from the line
@@ -12,12 +12,13 @@ const compiler = @import("compiler");
 const lowering = @import("../lowering.zig");
 
 const InternPool = compiler.InternPool;
-const Lower = compiler.Lower;
-const Mir = compiler.Mir;
+const backend = compiler.backends.x86_64;
+const CodeGen = backend.CodeGen;
+const Lower = backend.Lower;
+const Mir = backend.Mir;
 const Type = compiler.Type;
-const Value = compiler.Value;
 const Zcu = compiler.Zcu;
-const encoder = compiler.encoder;
+const encoder = backend.encoder;
 
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
@@ -48,7 +49,7 @@ pub fn rows(
     };
     const airs = try lowering.mirAirs(arena, events, mir.instructions.len);
     return .{
-        .mir = try mirRows(arena, gpa, zcu, &lower, airs, air_spans),
+        .mir = try mirRows(arena, gpa, &lower, airs, air_spans),
         .assembly = try assemblyRows(arena, gpa, zcu, &lower, airs, air_spans),
     };
 }
@@ -62,7 +63,6 @@ fn mirSpan(airs: []const ?u32, air_spans: []const ?Span, index: usize) ?Span {
 fn mirRows(
     arena: Allocator,
     gpa: Allocator,
-    zcu: *Zcu,
     lower: *Lower,
     airs: []const ?u32,
     air_spans: []const ?Span,
@@ -74,116 +74,116 @@ fn mirRows(
         const index: Mir.Inst.Index = @intCast(mir_i);
         // ? The backend's printer skips a removed instruction (see `CodeGen.addInst`).
         if (lower.mir.instructions.items(.ops)[mir_i] == .pseudo_dead_none) continue;
-        const debug = encodesNothing(lower, index);
+        const row: MirRow = .{
+            .id = index,
+            .air = airs[mir_i],
+            .text = "",
+            .debug = false,
+            .span = mirSpan(airs, air_spans, mir_i),
+        };
+
+        const lowered = lower.lowerMir(index) catch |err| {
+            const message = try lowerFailureMessage(arena, lower, err);
+            try appendMirRows(arena, &result, row, false, message);
+            continue;
+        };
         text.clearRetainingCapacity();
-        formatMir(lower, zcu, index, &text.writer) catch return error.OutOfMemory;
-        var printed = std.mem.splitScalar(u8, text.written(), '\n');
-        while (printed.next()) |piece| {
-            try result.append(arena, .{
-                .id = index,
-                .air = airs[mir_i],
-                .text = try arena.dupe(u8, piece),
-                .debug = debug,
-                .span = mirSpan(airs, air_spans, mir_i),
-            });
+        // ? An instruction that lowers to nothing prints by name and data, as the backend's
+        // printer wrote it when it was added; its leading `  | ` marks a log line.
+        if (lowered.insts.len == 0) {
+            const printed = std.mem.trimStart(u8, mir_texts.text(index), " |");
+            text.writer.writeAll(printed) catch return error.OutOfMemory;
         }
+        for (lowered.insts, 0..) |lowered_inst, lowered_index| {
+            if (lowered_index > 0) text.writer.writeByte('\n') catch return error.OutOfMemory;
+            text.writer.print("{f}", .{lowered_inst}) catch return error.OutOfMemory;
+        }
+        // ? An instruction that lowers only to directives, or to no instruction at all, encodes
+        // nothing, as a marker for the debugger does.
+        const debug = for (lowered.insts) |lowered_inst| {
+            if (lowered_inst.prefix != .directive) break false;
+        } else true;
+        try appendMirRows(arena, &result, row, debug, text.written());
     }
     return result.items;
 }
 
-/// Whether MIR instruction `index` encodes to nothing: it lowers only to directives, or to no
-/// instruction at all, as a marker for the debugger does.
-fn encodesNothing(lower: *Lower, index: Mir.Inst.Index) bool {
-    const lowered = lower.lowerMir(index) catch |err| {
-        if (err == error.LowerFail) {
-            lower.err_msg.?.deinit(lower.allocator);
-            lower.err_msg = null;
-        }
-        return false;
-    };
-    for (lowered.insts) |inst| if (inst.prefix != .directive) return false;
-    return true;
+/// Appends a copy of `row` for each line of `text`, with its line as its text and `debug` as its
+/// debug flag.
+fn appendMirRows(
+    arena: Allocator,
+    result: *std.ArrayList(MirRow),
+    row: MirRow,
+    debug: bool,
+    text: []const u8,
+) Allocator.Error!void {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        var line_row = row;
+        line_row.text = try arena.dupe(u8, line);
+        line_row.debug = debug;
+        try result.append(arena, line_row);
+    }
 }
 
-/// Writes MIR instruction `inst` the way the backend's debug printer does (see x86_64
-/// `CodeGen.formatWipMir`), which prints the in-progress MIR as the backend generates it, one
-/// line per instruction it lowers to. That printer marks each line as a continuation of its log
-/// line (`  | `), which a row leaves out. Each instruction here comes from finished MIR, which
-/// may hold pseudo-instructions that printer never sees, so those print by name alone.
-fn formatMir(lower: *Lower, zcu: *Zcu, inst: Mir.Inst.Index, w: *Writer) Writer.Error!void {
-    var first = true;
-    for ((lower.lowerMir(inst) catch |err| switch (err) {
-        error.LowerFail => {
+/// The message of the failure that stopped `Lower` on an instruction. A `LowerFail` message is
+/// copied out, and `Lower`'s own copy freed.
+fn lowerFailureMessage(
+    arena: Allocator,
+    lower: *Lower,
+    err: Lower.Error,
+) Allocator.Error![]const u8 {
+    return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.LowerFail => message: {
             defer {
                 lower.err_msg.?.deinit(lower.allocator);
                 lower.err_msg = null;
             }
-            try w.writeAll(lower.err_msg.?.msg);
-            return;
+            break :message try arena.dupe(u8, lower.err_msg.?.msg);
         },
-        else => |e| {
-            try w.writeAll(@errorName(e));
-            return;
-        },
-    }).insts) |lowered_inst| {
-        if (!first) try w.writeAll("\n");
-        try w.print("{f}", .{lowered_inst});
-        first = false;
+        else => @errorName(err),
+    };
+}
+
+/// The text of each MIR instruction of the function this thread generates, as the backend's
+/// printer writes it when the instruction is added (see `CodeGen.fmtWipMir`). The backend
+/// generates a function on one thread from start to finish, so each thread records its own, and
+/// `lowering.generated`, which runs on the same thread when the function is done, takes them.
+const MirTexts = struct {
+    bytes: std.ArrayList(u8) = .empty,
+    /// Where each instruction's text ends in `bytes`.
+    ends: std.ArrayList(u32) = .empty,
+
+    fn text(texts: *const MirTexts, inst: Mir.Inst.Index) []const u8 {
+        const start = if (inst == 0) 0 else texts.ends.items[inst - 1];
+        return texts.bytes.items[start..texts.ends.items[inst]];
     }
-    if (first) {
-        const ip = &zcu.intern_pool;
-        const mir_inst = lower.mir.instructions.get(inst);
-        try w.print(".{s}", .{@tagName(mir_inst.ops)});
-        switch (mir_inst.ops) {
-            else => {},
-            .pseudo_dbg_prologue_end_none,
-            .pseudo_dbg_enter_block_none,
-            .pseudo_dbg_leave_block_none,
-            .pseudo_dbg_end_none,
-            .pseudo_dbg_var_args_none,
-            .pseudo_dead_none,
-            => {},
-            .pseudo_dbg_line_stmt_line_column,
-            .pseudo_dbg_line_line_column,
-            .pseudo_dbg_epilogue_begin_line_column,
-            => try w.print(" {[line]d}, {[column]d}", mir_inst.data.line_column),
-            .pseudo_dbg_enter_inline_func, .pseudo_dbg_leave_inline_func => try w.print(" {f}", .{
-                ip.getNav(ip.indexToKey(mir_inst.data.ip_index).func.owner_nav).name.fmt(ip),
-            }),
-            .pseudo_dbg_arg_i_s, .pseudo_dbg_var_i_s => try w.print(" {d}", .{
-                @as(i32, @bitCast(mir_inst.data.i.i)),
-            }),
-            .pseudo_dbg_arg_i_u, .pseudo_dbg_var_i_u => try w.print(" {d}", .{
-                mir_inst.data.i.i,
-            }),
-            .pseudo_dbg_arg_i_64, .pseudo_dbg_var_i_64 => try w.print(" {d}", .{
-                mir_inst.data.i64,
-            }),
-            .pseudo_dbg_arg_ro, .pseudo_dbg_var_ro => {
-                const mem_op: encoder.Instruction.Operand = .{ .mem = .initSib(.qword, .{
-                    .base = .{ .reg = mir_inst.data.ro.reg },
-                    .disp = mir_inst.data.ro.off,
-                }) };
-                try w.print(" {f}", .{mem_op.fmt(.m)});
-            },
-            .pseudo_dbg_arg_fa, .pseudo_dbg_var_fa => {
-                const mem_op: encoder.Instruction.Operand = .{ .mem = .initSib(.qword, .{
-                    .base = .{ .frame = mir_inst.data.fa.index },
-                    .disp = mir_inst.data.fa.off,
-                }) };
-                try w.print(" {f}", .{mem_op.fmt(.m)});
-            },
-            .pseudo_dbg_arg_m, .pseudo_dbg_var_m => {
-                const mem_op: encoder.Instruction.Operand = .{
-                    .mem = lower.mir.extraData(Mir.Memory, mir_inst.data.x.payload).data.decode(),
-                };
-                try w.print(" {f}", .{mem_op.fmt(.m)});
-            },
-            .pseudo_dbg_arg_val, .pseudo_dbg_var_val => try w.print(" {f}", .{
-                Value.fromInterned(mir_inst.data.ip_index).fmtValue(zcu),
-            }),
-        }
-    }
+};
+
+threadlocal var mir_texts: MirTexts = .{};
+
+/// Records the text of MIR instruction `inst` while the explorer lowers (see
+/// `CodeGen.add_inst_hook`). A lazy symbol's code doesn't reach `lowering.generated`, so it isn't
+/// recorded.
+pub fn addedInst(cg: *CodeGen, inst: Mir.Inst.Index) Allocator.Error!void {
+    const active = lowering.active orelse return;
+    if (cg.owner == .lazy_sym) return;
+    std.debug.assert(inst == mir_texts.ends.items.len);
+    const gpa = active.arena.child_allocator;
+    var writer: Writer.Allocating = .fromArrayList(gpa, &mir_texts.bytes);
+    defer mir_texts.bytes = writer.toArrayList();
+    // ? The writer fails only when it is out of memory.
+    writer.writer.print("{f}", .{CodeGen.public.fmtWipMir(cg, inst)}) catch {
+        return error.OutOfMemory;
+    };
+    try mir_texts.ends.append(gpa, @intCast(writer.writer.end));
+}
+
+/// Frees the texts recorded for the function this thread generated.
+pub fn clearMirTexts(gpa: Allocator) void {
+    mir_texts.bytes.clearAndFree(gpa);
+    mir_texts.ends.clearAndFree(gpa);
 }
 
 fn assemblyRows(
@@ -214,7 +214,12 @@ fn assemblyRows(
         const index: Mir.Inst.Index = @intCast(mir_i);
         if (targets.isSet(index)) {
             const label = try std.fmt.allocPrint(arena, ".L{d}:", .{index});
-            const row: AssemblyRow = .{ .mir = null, .mnemonic = null, .text = label, .span = null };
+            const row: AssemblyRow = .{
+                .mir = null,
+                .mnemonic = null,
+                .text = label,
+                .span = null,
+            };
             try result.append(arena, row);
         }
 
@@ -224,8 +229,15 @@ fn assemblyRows(
         for (lowered.insts, 0..) |lowered_inst, lowered_index| {
             if (lowered_inst.prefix == .directive) continue;
             text.clearRetainingCapacity();
-            const w = &text.writer;
-            formatInstruction(lowered_inst, lowered.relocs, lowered_index, lower, zcu, w) catch {
+            // ? The text writer fails only when it is out of memory.
+            formatInstruction(
+                lowered_inst,
+                lowered.relocs,
+                lowered_index,
+                lower,
+                zcu,
+                &text.writer,
+            ) catch {
                 return error.OutOfMemory;
             };
             try result.append(arena, .{
@@ -246,38 +258,28 @@ fn lowerFailure(
     err: Lower.Error,
     rows_before: std.ArrayList(AssemblyRow),
 ) Allocator.Error![]AssemblyRow {
-    const message: []const u8 = switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.LowerFail => message: {
-            defer {
-                lower.err_msg.?.deinit(lower.allocator);
-                lower.err_msg = null;
-            }
-            break :message try arena.dupe(u8, lower.err_msg.?.msg);
-        },
-        else => @errorName(err),
-    };
+    const message = try lowerFailureMessage(arena, lower, err);
     var result = rows_before;
     try result.append(arena, .{ .mir = null, .mnemonic = null, .text = message, .span = null });
     return result.items;
 }
 
-/// Writes `inst` as `encoder.Instruction.format` does, with each operand a relocation fills
-/// written as the relocation's target.
+/// Writes lowered instruction `lowered_index` as `encoder.Instruction.format` writes it, with each
+/// operand a relocation fills written as the relocation's target.
 fn formatInstruction(
-    inst: encoder.Instruction,
+    lowered_inst: encoder.Instruction,
     relocs: []const Lower.Reloc,
     lowered_index: usize,
     lower: *const Lower,
     zcu: *Zcu,
     w: *Writer,
 ) Writer.Error!void {
-    switch (inst.prefix) {
+    switch (lowered_inst.prefix) {
         .none, .directive => {},
-        else => try w.print("{s} ", .{@tagName(inst.prefix)}),
+        else => try w.print("{t} ", .{lowered_inst.prefix}),
     }
-    try w.print("{s}", .{@tagName(inst.encoding.mnemonic)});
-    for (inst.ops, inst.encoding.data.ops, 0..) |op, enc, op_index| {
+    try w.print("{t}", .{lowered_inst.encoding.mnemonic});
+    for (lowered_inst.ops, lowered_inst.encoding.data.ops, 0..) |op, enc, op_index| {
         if (op == .none) break;
         if (op_index > 0) try w.writeByte(',');
         try w.writeByte(' ');

@@ -95,6 +95,65 @@ test "ties each instruction to the one it came from, down to the source" {
     try testing.expectEqualStrings("a", spanText(add_source, arg.span));
 }
 
+test "prints an instruction that lowers to nothing as the backend's printer does" {
+    var env = Environment.init(testing.allocator);
+    defer env.deinit();
+    var recorded = try lower(&env, add_source);
+    defer recorded.deinit();
+
+    const add = function(&recorded, "add").?;
+    const line_marker = for (add.mir) |row| {
+        if (std.mem.startsWith(u8, row.text, ".pseudo_dbg_line_")) break row;
+    } else return error.TestExpectedLineMarker;
+    try testing.expect(line_marker.debug);
+    // ? A line marker carries its line and column (see `CodeGen.formatWipMir`).
+    try testing.expect(std.mem.indexOf(u8, line_marker.text, ", ") != null);
+}
+
+/// `count` exported functions, `add0` to `add{count - 1}`, each adding its own number to its
+/// argument.
+fn manyFunctionsSource(comptime count: u32) []const u8 {
+    comptime var source: []const u8 = "";
+    inline for (0..count) |index| {
+        source = source ++ std.fmt.comptimePrint(
+            "export fn add{0d}(a: u32) u32 {{\n    return a +% {1d};\n}}\n",
+            .{ index, 1000 + index },
+        );
+    }
+    return source;
+}
+
+test "functions the backend generates at once each get their own rows" {
+    const count = 24;
+    const source = comptime manyFunctionsSource(count);
+    var env = Environment.init(testing.allocator);
+    defer env.deinit();
+    var recorded = try lower(&env, source);
+    defer recorded.deinit();
+
+    try testing.expectEqual(count, recorded.functions.items.len);
+    for (0..count) |index| {
+        var name_buffer: [8]u8 = undefined;
+        const name = try std.fmt.bufPrint(&name_buffer, "add{d}", .{index});
+        const recorded_function = function(&recorded, name).?;
+
+        // ? Every row of a function comes from its own body, whose source is its own lines.
+        var body_buffer: [32]u8 = undefined;
+        const body = try std.fmt.bufPrint(&body_buffer, "a +% {d}", .{1000 + index});
+        const add_wrap = airRow(recorded_function.air, "add_wrap(").?;
+        try testing.expectEqualStrings(body, spanText(source, add_wrap.span));
+        var mir_from_add: usize = 0;
+        for (recorded_function.mir) |row| {
+            const air = row.air orelse continue;
+            try testing.expect(air < recorded_function.air.len);
+            if (air != add_wrap.id) continue;
+            mir_from_add += 1;
+            try testing.expectEqualStrings(body, spanText(source, row.span));
+        }
+        try testing.expect(mir_from_add > 0);
+    }
+}
+
 test "an inlined call's instructions take the callee's spans" {
     const source =
         \\inline fn twice(x: u32) u32 {
