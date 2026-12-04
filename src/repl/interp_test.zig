@@ -2,14 +2,16 @@ const std = @import("std");
 const Session = @import("Session.zig");
 const build_options = @import("build_options");
 
-// The real compiler analyzes the body to `Air`, the capture hook feeds it to the interpreter, and
-// the walker executes the extern call on the runtime plane -- so the side effect lands in the sink,
-// which comptime folding could never produce.
-test "a runtime body executes through the interpreter and reaches the sink" {
-    const gpa = std.heap.smp_allocator;
+/// Prints one byte to standard error through std, the side effect each test reads back: std's own
+/// printing reaches the session's output only through the interpreter.
+const print_byte_declaration =
+    "fn printByte(byte: u8) void { @import(\"std\").debug.print(\"{c}\", .{byte}); }";
 
+/// Declares `printByte` and then each of `declarations` in a fresh session, runs `__repl_input`,
+/// and checks that the run printed `expected`.
+fn expectRunPrints(comptime declarations: []const []const u8, expected: []const u8) !void {
     const session = try Session.init(
-        gpa,
+        std.heap.smp_allocator,
         build_options.zig_lib,
         build_options.cache_dir,
         "repl_session",
@@ -18,305 +20,105 @@ test "a runtime body executes through the interpreter and reaches the sink" {
 
     var diag_buf: [4096]u8 = undefined;
     var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare("pub fn __repl_input() void { __repl_write_byte(2, 72); }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
+    for ([_][]const u8{print_byte_declaration} ++ declarations) |declaration| {
+        session.declare(declaration, &diag) catch |err| {
+            std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
+            return err;
+        };
+    }
     session.run("__repl_input", &diag) catch |err| {
         std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
         return err;
     };
 
-    try std.testing.expectEqualStrings("H", session.sink.buffered());
+    try std.testing.expectEqualStrings(expected, session.sink.buffered());
+}
+
+// The real compiler analyzes the body to `Air`, the capture hook feeds it to the interpreter, and
+// the walker runs it on the runtime plane, so its output lands in the session's output, which
+// comptime folding could never produce.
+test "a runtime body executes through the interpreter and reaches the session's output" {
+    try expectRunPrints(&.{"pub fn __repl_input() void { printByte(72); }"}, "H");
 }
 
 // Calling a Zig function recurses the interpreter into a body the entry only referenced: the callee
-// is analyzed and captured along with the entry, and its returned value flows back as the write
-// argument.
+// is analyzed and captured along with the entry, and its returned value flows back as the printed
+// byte.
 test "the interpreter calls a value-returning zig function" {
-    const gpa = std.heap.smp_allocator;
-
-    const session = try Session.init(
-        gpa,
-        build_options.zig_lib,
-        build_options.cache_dir,
-        "repl_session",
-    );
-    defer session.deinit();
-
-    var diag_buf: [4096]u8 = undefined;
-    var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare("fn val() u8 { return 65; }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.declare("pub fn __repl_input() void { __repl_write_byte(2, val()); }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.run("__repl_input", &diag) catch |err| {
-        std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-
-    try std.testing.expectEqualStrings("A", session.sink.buffered());
+    try expectRunPrints(&.{
+        "fn val() u8 { return 65; }",
+        "pub fn __repl_input() void { printByte(val()); }",
+    }, "A");
 }
 
-// A runtime condition drives a cond_br: the interpreter evaluates the branch and runs only the taken
-// arm, so a true condition writes the then-byte and never the else-byte.
+// A runtime condition drives a cond_br: the interpreter evaluates the branch and runs only the
+// taken arm, so a true condition prints the then-byte and never the else-byte.
 test "the interpreter takes the chosen conditional arm" {
-    const gpa = std.heap.smp_allocator;
-
-    const session = try Session.init(
-        gpa,
-        build_options.zig_lib,
-        build_options.cache_dir,
-        "repl_session",
-    );
-    defer session.deinit();
-
-    var diag_buf: [4096]u8 = undefined;
-    var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare("fn cond() bool { return true; }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.declare(
-        "pub fn __repl_input() void { if (cond()) __repl_write_byte(2, 89) else __repl_write_byte(2, 78); }",
-        &diag,
-    ) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.run("__repl_input", &diag) catch |err| {
-        std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-
-    try std.testing.expectEqualStrings("Y", session.sink.buffered());
+    try expectRunPrints(&.{
+        "fn cond() bool { return true; }",
+        "pub fn __repl_input() void { if (cond()) printByte(89) else printByte(78); }",
+    }, "Y");
 }
 
-// A var mutated under a runtime branch cannot fold to a constant, so it forces a real alloc/store/load
-// round-trip through interpreter memory: the taken branch overwrites the cell, and the load observes it.
+// A var mutated under a runtime branch cannot fold to a constant, so it forces a real
+// alloc/store/load round-trip through interpreter memory: the taken branch overwrites the cell, and
+// the load observes it.
 test "the interpreter round-trips a mutable local through memory" {
-    const gpa = std.heap.smp_allocator;
-
-    const session = try Session.init(
-        gpa,
-        build_options.zig_lib,
-        build_options.cache_dir,
-        "repl_session",
-    );
-    defer session.deinit();
-
-    var diag_buf: [4096]u8 = undefined;
-    var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare("fn cond() bool { return true; }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.declare(
-        "pub fn __repl_input() void { var x: u8 = 65; if (cond()) x = 66; __repl_write_byte(2, x); }",
-        &diag,
-    ) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.run("__repl_input", &diag) catch |err| {
-        std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-
-    try std.testing.expectEqualStrings("B", session.sink.buffered());
+    try expectRunPrints(&.{
+        "fn cond() bool { return true; }",
+        "pub fn __repl_input() void { var x: u8 = 65; if (cond()) x = 66; printByte(x); }",
+    }, "B");
 }
 
-// Wrapping add and mul on a runtime integer go through the big-integer path and truncate to the type:
-// (32 +% 1) *% 2 is 66, so the write emits 'B'.
+// Wrapping add and mul on a runtime integer truncate to the type: (32 +% 1) *% 2 is 66, so the run
+// prints 'B'.
 test "the interpreter computes integer arithmetic" {
-    const gpa = std.heap.smp_allocator;
-
-    const session = try Session.init(
-        gpa,
-        build_options.zig_lib,
-        build_options.cache_dir,
-        "repl_session",
-    );
-    defer session.deinit();
-
-    var diag_buf: [4096]u8 = undefined;
-    var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare("fn val() u8 { return 32; }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.declare(
-        "pub fn __repl_input() void { var x: u8 = val(); x +%= 1; x *%= 2; __repl_write_byte(2, x); }",
-        &diag,
-    ) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.run("__repl_input", &diag) catch |err| {
-        std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-
-    try std.testing.expectEqualStrings("B", session.sink.buffered());
+    try expectRunPrints(&.{
+        "fn val() u8 { return 32; }",
+        "pub fn __repl_input() void { var x: u8 = val(); x +%= 1; x *%= 2; printByte(x); }",
+    }, "B");
 }
 
-// The real goal: std.debug.print runs through the injected Io, down to __repl_write_byte, landing in
-// the sink. This is the full runtime-I/O path the whole interpreter exists to serve.
+// std.debug.print runs through std's own standard error, down to the write system call the
+// interpreter services.
 test "the interpreter runs std.debug.print" {
-    const gpa = std.heap.smp_allocator;
-
-    const session = try Session.init(
-        gpa,
-        build_options.zig_lib,
-        build_options.cache_dir,
-        "repl_session",
-    );
-    defer session.deinit();
-
-    var diag_buf: [4096]u8 = undefined;
-    var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare("pub fn __repl_input() void { @import(\"std\").debug.print(\"A\", .{}); }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.run("__repl_input", &diag) catch |err| {
-        std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-
-    try std.testing.expectEqualStrings("A", session.sink.buffered());
+    try expectRunPrints(&.{
+        "pub fn __repl_input() void { @import(\"std\").debug.print(\"A{d}\", .{7}); }",
+    }, "A7");
 }
 
 // Indexing a runtime slice reads through its pointer into the backing array: s[0] of "A" is 'A'.
 test "the interpreter reads a slice element" {
-    const gpa = std.heap.smp_allocator;
-
-    const session = try Session.init(
-        gpa,
-        build_options.zig_lib,
-        build_options.cache_dir,
-        "repl_session",
-    );
-    defer session.deinit();
-
-    var diag_buf: [4096]u8 = undefined;
-    var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare("fn foo() []const u8 { return \"A\"; }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.declare("pub fn __repl_input() void { const s = foo(); __repl_write_byte(2, s[0]); }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.run("__repl_input", &diag) catch |err| {
-        std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-
-    try std.testing.expectEqualStrings("A", session.sink.buffered());
+    try expectRunPrints(&.{
+        "fn foo() []const u8 { return \"A\"; }",
+        "pub fn __repl_input() void { const s = foo(); printByte(s[0]); }",
+    }, "A");
 }
 
 // A counting while-loop ties together memory, a comparison, a conditional branch, and loop/repeat:
-// it writes 65, 66, 67 as i runs 0..3, so the output is "ABC".
+// it prints 65, 66, 67 as i runs 0..3, so the output is "ABC".
 test "the interpreter runs a counting loop" {
-    const gpa = std.heap.smp_allocator;
-
-    const session = try Session.init(
-        gpa,
-        build_options.zig_lib,
-        build_options.cache_dir,
-        "repl_session",
-    );
-    defer session.deinit();
-
-    var diag_buf: [4096]u8 = undefined;
-    var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare(
-        "pub fn __repl_input() void { var i: u8 = 0; while (i < 3) : (i += 1) __repl_write_byte(2, 65 + i); }",
-        &diag,
-    ) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.run("__repl_input", &diag) catch |err| {
-        std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-
-    try std.testing.expectEqualStrings("ABC", session.sink.buffered());
+    try expectRunPrints(&.{
+        "pub fn __repl_input() void { var i: u8 = 0; while (i < 3) : (i += 1) printByte(65 + i); }",
+    }, "ABC");
 }
 
-// A struct returned by value is built field-by-field through pointers into an undef result slot, then
-// a field is read back: field b (66) reaches the write as 'B'. Exercises ret_ptr/ret_load, field
+// A struct returned by value is built field-by-field through pointers into an undef result slot,
+// then a field is read back: field b (66) prints as 'B'. Exercises ret_ptr/ret_load, field
 // pointers, undef-aggregate materialization, and agg_field_val.
 test "the interpreter builds and reads a struct" {
-    const gpa = std.heap.smp_allocator;
-
-    const session = try Session.init(
-        gpa,
-        build_options.zig_lib,
-        build_options.cache_dir,
-        "repl_session",
-    );
-    defer session.deinit();
-
-    var diag_buf: [4096]u8 = undefined;
-    var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare("const S = struct { a: u8, b: u8 };", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.declare("fn make() S { return .{ .a = 65, .b = 66 }; }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.declare("pub fn __repl_input() void { const s = make(); __repl_write_byte(2, s.b); }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.run("__repl_input", &diag) catch |err| {
-        std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-
-    try std.testing.expectEqualStrings("B", session.sink.buffered());
+    try expectRunPrints(&.{
+        "const S = struct { a: u8, b: u8 };",
+        "fn make() S { return .{ .a = 65, .b = 66 }; }",
+        "pub fn __repl_input() void { const s = make(); printByte(s.b); }",
+    }, "B");
 }
 
-// A pointer to a local is passed across a call boundary and the callee stores through it; the caller
-// then observes the mutation. This needs call args to carry pointers, not just scalar values.
+// A pointer to a local is passed across a call boundary and the callee stores through it; the
+// caller then observes the mutation, which needs call args to carry pointers.
 test "the interpreter passes a pointer a callee writes through" {
-    const gpa = std.heap.smp_allocator;
-
-    const session = try Session.init(
-        gpa,
-        build_options.zig_lib,
-        build_options.cache_dir,
-        "repl_session",
-    );
-    defer session.deinit();
-
-    var diag_buf: [4096]u8 = undefined;
-    var diag = std.Io.Writer.fixed(&diag_buf);
-    session.declare("fn bump(p: *u8) void { p.* = 66; }", &diag) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.declare(
-        "pub fn __repl_input() void { var x: u8 = undefined; bump(&x); __repl_write_byte(2, x); }",
-        &diag,
-    ) catch |err| {
-        std.debug.print("declare failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-    session.run("__repl_input", &diag) catch |err| {
-        std.debug.print("run failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
-        return err;
-    };
-
-    try std.testing.expectEqualStrings("B", session.sink.buffered());
+    try expectRunPrints(&.{
+        "fn bump(p: *u8) void { p.* = 66; }",
+        "pub fn __repl_input() void { var x: u8 = undefined; bump(&x); printByte(x); }",
+    }, "B");
 }
