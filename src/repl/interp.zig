@@ -3233,7 +3233,8 @@ pub const Interpreter = struct {
     }
 
     /// The value `@atomicRmw` stores, as `Sema.zirAtomicRmw` folds it: what `op` makes of the
-    /// stored value and the operand.
+    /// stored value and the operand. A bitpack struct or union combines as its backing integer, as
+    /// the backends run it, where Sema's comptime fold reaches `unreachable`.
     fn atomicRmwValue(
         self: *Interpreter,
         elem_ty: Type,
@@ -3242,18 +3243,38 @@ pub const Interpreter = struct {
         op: std.lang.AtomicRmwOp,
     ) Error!Value {
         const sema = &self.line.?.sema;
-        const zcu = sema.pt.zcu;
-        return switch (op) {
-            .Xchg => operand,
-            .Add => try arith.addMaybeWrap(sema, elem_ty, stored, operand),
-            .Sub => try arith.subMaybeWrap(sema, elem_ty, stored, operand),
-            .And => try arith.bitwiseBin(sema, elem_ty, stored, operand, .@"and"),
-            .Nand => try arith.bitwiseBin(sema, elem_ty, stored, operand, .nand),
-            .Or => try arith.bitwiseBin(sema, elem_ty, stored, operand, .@"or"),
-            .Xor => try arith.bitwiseBin(sema, elem_ty, stored, operand, .xor),
-            .Max => Value.numberMax(stored, operand, zcu),
-            .Min => Value.numberMin(stored, operand, zcu),
+        const pt = sema.pt;
+        const zcu = pt.zcu;
+        if (op == .Xchg) return operand;
+        const is_bitpack = switch (elem_ty.zigTypeTag(zcu)) {
+            .@"struct", .@"union" => elem_ty.containerLayout(zcu) == .@"bitpack",
+            else => false,
         };
+        const ty = if (is_bitpack) elem_ty.backingIntType(zcu) else elem_ty;
+        const lhs = if (is_bitpack) try bitpackBackingInt(pt, ty, stored) else stored;
+        const rhs = if (is_bitpack) try bitpackBackingInt(pt, ty, operand) else operand;
+        const result = switch (op) {
+            .Xchg => unreachable,
+            .Add => try arith.addMaybeWrap(sema, ty, lhs, rhs),
+            .Sub => try arith.subMaybeWrap(sema, ty, lhs, rhs),
+            .And => try arith.bitwiseBin(sema, ty, lhs, rhs, .@"and"),
+            .Nand => try arith.bitwiseBin(sema, ty, lhs, rhs, .nand),
+            .Or => try arith.bitwiseBin(sema, ty, lhs, rhs, .@"or"),
+            .Xor => try arith.bitwiseBin(sema, ty, lhs, rhs, .xor),
+            .Max => Value.numberMax(lhs, rhs, zcu),
+            .Min => Value.numberMin(lhs, rhs, zcu),
+        };
+        if (!is_bitpack) return result;
+        if (result.isUndef(zcu)) return pt.undefValue(elem_ty);
+        return pt.bitpackValue(elem_ty, result);
+    }
+
+    /// The backing integer of `value`, a bitpack struct or union whose backing integer type is
+    /// `backing_ty` (see `InternPool.Key.Bitpack`).
+    fn bitpackBackingInt(pt: PerThread, backing_ty: Type, value: Value) Error!Value {
+        if (value.isUndef(pt.zcu)) return pt.undefValue(backing_ty);
+        const key = pt.zcu.intern_pool.indexToKey(value.toIntern());
+        return .fromInterned(key.@"bitpack".backing_int_val);
     }
 
     /// `@reduce` of the vector `operand_value`, of type `operand_ty`, as `Sema.zirReduce` folds it:

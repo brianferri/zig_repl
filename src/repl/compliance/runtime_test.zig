@@ -350,6 +350,21 @@ test "compliance: runtime control flow, errors, names and atomics" {
             },
             .want = compliance.want(@as(u32, 1)),
         },
+        // ? A bitpack struct combines as its backing integer, as the backends run it; Sema's
+        // comptime fold of the same call crashes, so the expected value is the backends' result.
+        .{
+            .src = &.{
+                "const Status = bitpack struct(u8) { canceled: bool, waiting: u7 };",
+                "var status: Status = .{ .canceled = false, .waiting = 3 };",
+                \\blk: {
+                \\    const canceled: Status = .{ .canceled = true, .waiting = 0 };
+                \\    _ = @atomicRmw(Status, &status, .Or, canceled, .seq_cst);
+                \\    break :blk @backingInt(status);
+                \\}
+                ,
+            },
+            .rendered = "7",
+        },
         .{
             .src = &.{
                 "const std = @import(\"std\");",
