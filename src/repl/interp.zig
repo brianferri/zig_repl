@@ -17,6 +17,7 @@ const std = @import("std");
 const compiler = @import("compiler");
 const lowering = @import("lowering.zig");
 const layout = @import("interp/layout.zig");
+const arch = @import("interp/arch.zig");
 const os = @import("interp/os.zig");
 const Memory = @import("interp/Memory.zig");
 const Body = @import("interp/Body.zig");
@@ -458,14 +459,11 @@ pub const Interpreter = struct {
         const arena = self.arena.allocator();
 
         // ? A return address is the address of the instruction after the call, as a backend's
-        // call instruction pushes it; a stack trace subtracts one to name the call. Wasm code
-        // doesn't have one to read, so its backend lowers `@returnAddress` to 0 (see
-        // `codegen.wasm.CodeGen.airRetAddr`).
-        const is_wasm = pt.zcu.getTarget().cpu.arch.isWasm();
-        const return_address = if (line.call) |caller|
-            if (is_wasm) 0 else try self.codeAddress(pt, caller.func, caller.inst) + 1
-        else
-            0;
+        // call instruction pushes it; a stack trace subtracts one to name the call.
+        const return_address: u64 = if (line.call) |caller| address: {
+            if (!arch.current.has_return_address) break :address 0;
+            break :address try self.codeAddress(pt, caller.func, caller.inst) + 1;
+        } else 0;
         const call = try arena.create(Call);
         call.* = .{
             .func = func,
@@ -2008,7 +2006,7 @@ pub const Interpreter = struct {
         inst: Air.Inst.Index,
     ) Error!Bytes {
         const pl_op = air.instructions.items(.data)[@backingInt(inst)].pl_op;
-        const size = try os.memorySize(self.osContext(), pl_op.payload);
+        const size = try arch.memorySize(self.osContext(), pl_op.payload);
         return (try self.wordBytes(pt, air.typeOfIndex(inst, &pt.zcu.intern_pool), size)).?;
     }
 
@@ -2022,7 +2020,7 @@ pub const Interpreter = struct {
         const pl_op = air.instructions.items(.data)[@backingInt(inst)].pl_op;
         // ? The delta is a `usize`, which always fits in a word.
         const delta = (try self.word(pt, air, pl_op.operand, frame)).?;
-        const previous = try os.memoryGrow(self.osContext(), pl_op.payload, delta);
+        const previous = try arch.memoryGrow(self.osContext(), pl_op.payload, delta);
         return (try self.wordBytes(pt, air.typeOfIndex(inst, &pt.zcu.intern_pool), previous)).?;
     }
 
@@ -2118,12 +2116,13 @@ pub const Interpreter = struct {
         };
     }
 
-    /// The function a call through `ptr` runs: the one whose code starts at its address, or on wasm
-    /// the one at its index in the function table (see `Memory.tableIndex`). A pointer anywhere
-    /// else, even into a function's code, doesn't address a function to call.
+    /// The function a call through `ptr` runs: the one whose code starts at its address, or the one
+    /// at an address its architecture gives functions apart from memory (see
+    /// `arch.Architecture.functionAt`). A pointer anywhere else, even into a function's code,
+    /// doesn't address a function to call.
     fn functionAt(self: *Interpreter, ptr: Pointer) ?Index {
-        if (ptr.allocation == null and self.zcu.?.getTarget().cpu.arch.isWasm()) {
-            return self.memory.tableFunction(ptr.address);
+        if (arch.current.functionAt) |architectureFunctionAt| {
+            if (ptr.allocation == null) return architectureFunctionAt(&self.memory, ptr.address);
         }
         const id = ptr.allocation orelse self.memory.find(ptr.address) orelse return null;
         if (ptr.address != self.memory.get(id).address) return null;

@@ -33,8 +33,8 @@ journal: std.array_hash_map.Auto(Allocation.Id, Saved) = .empty,
 mapped_bytes: u64 = 0,
 /// The index of the running line's first allocation (see `startRun`).
 run_first_allocation: u32 = 0,
-/// The functions whose address the program took on a wasm target, where a function's address is
-/// its index in the function table (see `tableIndex`).
+/// The functions whose address the program took, on an architecture whose code addresses functions
+/// through a table (see `arch.wasm`), in table order.
 function_table: std.ArrayList(Index) = .empty,
 
 /// Where the first allocation is placed, above the page that contains the null address.
@@ -264,29 +264,6 @@ pub fn deinit(memory: *Memory) void {
     for (memory.journal.values()) |*saved| saved.deinit(memory.gpa);
     memory.journal.deinit(memory.gpa);
     memory.function_table.deinit(memory.gpa);
-}
-
-/// `func`'s index in the function table, which compiled wasm uses as a function's address. Entries
-/// are numbered from 1, in the order the program first takes each function's address, so 0 stays
-/// the null pointer, as the linker numbers `__indirect_function_table` (see `link.Wasm.Flush`).
-/// The entries are all below `first_address`, where nothing else is placed.
-pub fn tableIndex(memory: *Memory, func: Index) Error!u64 {
-    const position = std.mem.findScalar(Index, memory.function_table.items, func) orelse
-        position: {
-            try memory.function_table.append(memory.gpa, func);
-            break :position memory.function_table.items.len - 1;
-        };
-    const index = position + 1;
-    // ! A table past the addresses below the first allocation would collide with them.
-    if (index >= first_address) return error.OutOfMemory;
-    return index;
-}
-
-/// The function at `address` in the function table, if there is an entry there (see
-/// `tableIndex`).
-pub fn tableFunction(memory: *Memory, address: u64) ?Index {
-    if (address == 0 or address > memory.function_table.items.len) return null;
-    return memory.function_table.items[@intCast(address - 1)];
 }
 
 /// Frees every allocation and starts addresses over, as a session does when its lines are removed.

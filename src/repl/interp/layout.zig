@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const compiler = @import("compiler");
+const arch = @import("arch.zig");
 const Memory = @import("Memory.zig");
 const Body = @import("Body.zig");
 
@@ -290,14 +291,14 @@ pub fn pointerOf(context: Context, ptr_value: Value) Error!Memory.Pointer {
             // into a comptime allocation.
             .comptime_alloc => return error.MalformedAir,
         };
-        // ? On wasm a function's address is its index in the function table, which compiled code
-        // calls through (see `Memory.tableIndex`).
-        if (named == .nav and zcu.getTarget().cpu.arch.isWasm()) {
+        // ? An architecture may address functions apart from memory, as wasm's function table does
+        // (see `arch.Architecture.functionAddress`).
+        if (arch.current.functionAddress) |functionAddress| if (named == .nav) {
             if (try navFunction(context.pt, named.nav)) |func| {
-                const index = try context.memory.tableIndex(func);
-                return .{ .allocation = null, .address = index + offset };
+                const address = try functionAddress(context.memory, func);
+                return .{ .allocation = null, .address = address + offset };
             }
-        }
+        };
         const id = try namedAllocation(context, named);
         return .{ .allocation = id, .address = context.memory.get(id).address + offset };
     }
@@ -548,15 +549,13 @@ fn pointerValue(
     const zcu = pt.zcu;
     const memory = context.memory;
     const id = pointer.allocation orelse memory.find(pointer.address) orelse {
-        if (zcu.getTarget().cpu.arch.isWasm()) {
-            if (memory.tableFunction(pointer.address)) |func| {
-                const nav = try functionNav(zcu, func);
-                const base_addr: InternPool.Key.Ptr.BaseAddr = .{ .nav = nav };
-                const ptr: InternPool.Key.Ptr =
-                    .{ .ty = ptr_ty.toIntern(), .base_addr = base_addr, .byte_offset = 0 };
-                return .fromInterned(try pt.intern(.{ .ptr = ptr }));
-            }
-        }
+        if (arch.current.functionAt) |functionAt| if (functionAt(memory, pointer.address)) |func| {
+            const nav = try functionNav(zcu, func);
+            const base_addr: InternPool.Key.Ptr.BaseAddr = .{ .nav = nav };
+            const ptr: InternPool.Key.Ptr =
+                .{ .ty = ptr_ty.toIntern(), .base_addr = base_addr, .byte_offset = 0 };
+            return .fromInterned(try pt.intern(.{ .ptr = ptr }));
+        };
         return pt.ptrIntValue(ptr_ty, pointer.address);
     };
     const allocation = memory.get(id).*;

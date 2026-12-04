@@ -1,9 +1,11 @@
 //! The operating system the interpreted code runs on, as the interpreter presents it.
 //!
 //! A session's target is the host (see `Session.standUp`), so std's code reaches the host's own
-//! interface: the system call instruction on Linux, and WASI's imported functions and linear memory
-//! in the browser. The interpreter services each request against its memory and the session's
-//! output, so std runs unchanged.
+//! interface: the system call instruction on Linux, the environment blocks and ntdll on Windows,
+//! and WASI's imported functions in the browser. The interpreter services each request against its
+//! memory and the session's output, so std runs unchanged.
+//!
+//! The architecture's own instructions are `arch`'s.
 //!
 //! A request the interpreter doesn't emulate faithfully stops the run, and the stop names it (see
 //! `Stop`).
@@ -18,7 +20,6 @@ const assert = std.debug.assert;
 pub const linux = @import("os/linux.zig");
 pub const wasi = @import("os/wasi.zig");
 pub const windows = @import("os/windows.zig");
-pub const wasm = @import("os/wasm.zig");
 pub const Files = @import("os/Files.zig");
 
 /// An operating system's interface as the interpreter emulates it. Each host builds one, so a
@@ -136,24 +137,6 @@ const unsupported = struct {
     fn addPreopens(files: *Files) void {
         _ = files;
     }
-};
-
-/// A CPU architecture's instructions the interpreter emulates against the program's memory. Each
-/// architecture with such instructions builds one, so an instruction missing or of the wrong type
-/// fails to compile where the architecture builds it. An instruction the architecture lacks is
-/// null; Sema accepts it only on a target that has it, and a session's target is the host.
-pub const Architecture = struct {
-    /// `@wasmMemorySize`: the size, in pages, of linear memory 0.
-    memorySize: ?fn (memory: *const Memory) u64,
-    /// `@wasmMemoryGrow`: grows linear memory 0 by `delta` pages, and returns its size before, or
-    /// -1 when it can't grow.
-    memoryGrow: ?fn (memory: *Memory, delta: u64) i64,
-};
-
-/// The host architecture's instructions (see `Architecture`).
-const architecture: Architecture = switch (builtin.cpu.arch) {
-    .wasm32, .wasm64 => wasm.architecture,
-    else => .{ .memorySize = null, .memoryGrow = null },
 };
 
 /// What a program did that ends its run as the operating system ends the process: overflowing its
@@ -587,28 +570,5 @@ pub fn stopAssembly(context: Context, source: []const u8) Error {
 /// Stops the run at an external function the operating system doesn't provide.
 pub fn stopFunction(context: Context, name: []const u8) Error {
     context.process.stop = .{ .function = name };
-    return error.Unsupported;
-}
-
-/// The size, in pages, of the linear memory `index`, as the architecture measures it (see
-/// `Architecture.memorySize`).
-pub fn memorySize(context: Context, index: u32) Error!u64 {
-    try expectMemory(context, index);
-    const memorySizeFn = architecture.memorySize orelse unreachable;
-    return memorySizeFn(context.memory);
-}
-
-/// Grows the linear memory `index` by `delta` pages, and returns its size before, or -1 as a word
-/// when it can't grow, as the architecture grows it (see `Architecture.memoryGrow`).
-pub fn memoryGrow(context: Context, index: u32, delta: u64) Error!u64 {
-    try expectMemory(context, index);
-    const memoryGrowFn = architecture.memoryGrow orelse unreachable;
-    return @bitCast(memoryGrowFn(context.memory, delta));
-}
-
-/// Fails, stopping the run, unless `index` names the one linear memory, memory 0.
-fn expectMemory(context: Context, index: u32) Error!void {
-    if (index == 0) return;
-    context.process.stop = .{ .memory = index };
     return error.Unsupported;
 }
