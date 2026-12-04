@@ -63,7 +63,7 @@ fn dumpInput(session: *Session, input: []const u8, stdout: *std.Io.Writer) !void
     const injection = session.source.items;
     const name = try session.lineName();
     defer gpa.free(name);
-    const line: [:0]u8 = switch (try InputShape.shapeOf(gpa, input)) {
+    const line: [:0]u8 = switch (try InputShape.shape(gpa, input)) {
         .expression => (try InputShape.ExpressionSource.init(gpa, name, input)).text,
         .declaration => try gpa.dupeSentinel(u8, input, 0),
     };

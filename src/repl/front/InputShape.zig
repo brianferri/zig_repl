@@ -149,7 +149,7 @@ fn readTokens(tree: std.zig.Ast) usize {
 
 /// The shape of `input` (see `classify`). Allocates the sentinel-terminated copy the parser
 /// requires.
-pub fn shapeOf(gpa: std.mem.Allocator, input: []const u8) std.mem.Allocator.Error!Shape {
+pub fn shape(gpa: std.mem.Allocator, input: []const u8) std.mem.Allocator.Error!Shape {
     assert(input.len > 0);
     assert(input.len <= input_bytes_max);
     const sentinel = try gpa.allocSentinel(u8, input.len, 0);
@@ -309,13 +309,13 @@ test "exceedsNestingDepth: brackets, operator chains and unary runs count as nes
     try expect(!try exceedsNestingDepth(gpa, "const s = \"((((((((\"; s"));
 }
 
-test "shapeOf: comments take the shape of what follows them, and comments alone declare" {
+test "shape: comments take the shape of what follows them, and comments alone declare" {
     const gpa = std.testing.allocator;
-    try std.testing.expectEqual(.declaration, try shapeOf(gpa, "/// doc\nconst x = 1;"));
-    try std.testing.expectEqual(.declaration, try shapeOf(gpa, "///"));
-    try std.testing.expectEqual(.declaration, try shapeOf(gpa, "//! doc"));
-    try std.testing.expectEqual(.declaration, try shapeOf(gpa, "// note"));
-    try std.testing.expectEqual(.expression, try shapeOf(gpa, "// note\n1 + 1"));
+    try std.testing.expectEqual(.declaration, try shape(gpa, "/// doc\nconst x = 1;"));
+    try std.testing.expectEqual(.declaration, try shape(gpa, "///"));
+    try std.testing.expectEqual(.declaration, try shape(gpa, "//! doc"));
+    try std.testing.expectEqual(.declaration, try shape(gpa, "// note"));
+    try std.testing.expectEqual(.expression, try shape(gpa, "// note\n1 + 1"));
     try std.testing.expect(try splitTrailingExpr(gpa, "const x = 1; // note") == null);
 }
 

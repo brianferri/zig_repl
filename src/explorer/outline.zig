@@ -74,7 +74,7 @@ pub fn prepare(gpa: std.mem.Allocator, snippet: []const u8) !Prepared {
         return prepareExpression(gpa, split.decls, decls_at, split.expr, expr_at);
     }
 
-    switch (try InputShape.shapeOf(gpa, snippet)) {
+    switch (try InputShape.shape(gpa, snippet)) {
         .expression => return prepareExpression(gpa, "", 0, snippet, 0),
         .declaration => {
             const src = try gpa.dupeSentinel(u8, snippet, 0);

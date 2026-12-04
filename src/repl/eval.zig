@@ -46,7 +46,7 @@ fn reportInput(session: *Session, input: []const u8, diag: *std.Io.Writer) !?Val
         return try session.evalExpr(split.expr, diag);
     }
 
-    return switch (try InputShape.shapeOf(session.gpa, input)) {
+    return switch (try InputShape.shape(session.gpa, input)) {
         .declaration => blk: {
             try session.declare(input, diag);
             break :blk null;
