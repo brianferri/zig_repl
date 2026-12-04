@@ -144,6 +144,48 @@ test "compliance: a bitpack struct value round-trips through @bitCast" {
     });
 }
 
+test "compliance: an undefined bitpack field packs as zero bits, as comptime packs it" {
+    const PS = bitpack struct(u8) { lo: u4, hi: u4 };
+    try compliance.check(a, &.{
+        .{
+            .src = &.{
+                "var n: u4 = 2;",
+                "const PS = bitpack struct(u8) { lo: u4, hi: u4 };",
+                "blk: { var p: PS = undefined; p.hi = n; break :blk @backingInt(p); }",
+            },
+            .want = compliance.want(comptime blk: {
+                var p: PS = undefined;
+                p.hi = 2;
+                break :blk @backingInt(p);
+            }),
+        },
+        .{
+            .src = &.{
+                "var n: u4 = 2;",
+                "const PS = bitpack struct(u8) { lo: u4, hi: u4 };",
+                "blk: { const p: PS = .{ .lo = n, .hi = undefined }; break :blk @backingInt(p); }",
+            },
+            .want = compliance.want(comptime blk: {
+                const p: PS = .{ .lo = 2, .hi = undefined };
+                break :blk @backingInt(p);
+            }),
+        },
+        .{
+            .src = &.{
+                "var n: u4 = 2;",
+                "const PS = bitpack struct(u8) { lo: u4, hi: u4 };",
+                "blk: { var p: PS = .{ .lo = n, .hi = n }; p.hi = undefined; " ++
+                    "break :blk @backingInt(p); }",
+            },
+            .want = compliance.want(comptime blk: {
+                var p: PS = .{ .lo = 2, .hi = 2 };
+                p.hi = undefined;
+                break :blk @backingInt(p);
+            }),
+        },
+    });
+}
+
 test "compliance: @as to a named bitpack struct leaves the ref cache intact" {
     // ? Referencing a named `bitpack struct(T)` as `@as`'s dest resolves its explicit
     // backing-int body in the decl's own ZIR; that nested evaluation must leave the caller's

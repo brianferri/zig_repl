@@ -2346,10 +2346,23 @@ pub const Interpreter = struct {
             const vector = try self.load(ptr, vector_ty.abiSize(zcu));
             return self.elemValue(pt, vector_ty, vector, @backingInt(info.flags.vector_index));
         }
-        const host = try self.load(ptr, info.packed_offset.host_size);
-        if (!host.isDefined(0, host.data.len)) return self.encode(pt, try pt.undefValue(elem_ty));
+        const buffer = try self.hostBits(pt, info.packed_offset.host_size, ptr);
         const bit_offset = info.packed_offset.bit_offset;
-        return self.encode(pt, try Value.readFromPackedMemory(elem_ty, pt, host.data, bit_offset));
+        return self.encode(pt, try Value.readFromPackedMemory(elem_ty, pt, buffer, bit_offset));
+    }
+
+    /// The `host_size` bytes of the host integer `ptr` addresses, as comptime packs a host for a
+    /// bit pointer's access: the backing integer written out, an undefined one as zero bits (see
+    /// `Value.writeToPackedMemory`). The compiler doesn't represent a partly undefined value
+    /// (https://github.com/ziglang/zig/issues/19634).
+    fn hostBits(self: *Interpreter, pt: PerThread, host_size: u16, ptr: Pointer) Error![]u8 {
+        const backing_ty = try pt.intType(.unsigned, host_size * 8);
+        const host = try self.load(ptr, host_size);
+        const backing_int = try layout.readScalar(self.context(pt), backing_ty, host, 0);
+        const buffer = try self.arena.allocator().alloc(u8, host_size);
+        @memset(buffer, 0);
+        backing_int.writeToPackedMemory(pt.zcu, buffer, 0);
+        return buffer;
     }
 
     /// Loads the value the pointer operand `ptr` addresses (see `loadTyped`).
@@ -2398,12 +2411,13 @@ pub const Interpreter = struct {
             }
             return self.memory.store(ptr, vector);
         }
-        var host = try self.load(ptr, info.packed_offset.host_size);
+        const host_size = info.packed_offset.host_size;
+        const buffer = try self.hostBits(pt, host_size, ptr);
         const value = try layout.readScalar(self.context(pt), elem_ty, bytes, 0);
-        value.writeToPackedMemory(zcu, host.data, info.packed_offset.bit_offset);
-        host.setDefined(0, host.data.len, !value.isUndef(zcu));
-        if (value.isUndef(zcu)) @memset(host.data, 0xaa);
-        try self.memory.store(ptr, host);
+        value.writeToPackedMemory(zcu, buffer, info.packed_offset.bit_offset);
+        const backing_ty = try pt.intType(.unsigned, host_size * 8);
+        const backing_int: Value = try .readFromPackedMemory(backing_ty, pt, buffer, 0);
+        try self.memory.store(ptr, try self.encode(pt, backing_int));
     }
 
     /// The vector a pointer to one of its elements addresses: `host_size` elements of the pointee
@@ -2525,8 +2539,7 @@ pub const Interpreter = struct {
     }
 
     /// Builds a bitpack struct from its fields as `Sema.finishStructInit` folds one: each field's
-    /// bits follow the previous field's. Memory tracks definedness by the byte, so a struct with an
-    /// undefined field is undefined.
+    /// bits follow the previous field's, an undefined field's as zero bits (see `hostBits`).
     fn bitpackInit(
         self: *Interpreter,
         pt: PerThread,
@@ -2541,7 +2554,6 @@ pub const Interpreter = struct {
         var bit_offset: u64 = 0;
         for (refs) |ref| {
             const field = try self.scalar(pt, air, ref, frame);
-            if (field.isUndef(zcu)) return self.encode(pt, try pt.undefValue(ty));
             field.writeToPackedMemory(zcu, buffer, @intCast(bit_offset));
             bit_offset += field.typeOf(zcu).bitSize(zcu);
         }
