@@ -9,14 +9,14 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     const wasm_optimize: std.builtin.OptimizeMode = .ReleaseSmall;
 
     const zig_dep = b.dependency("zig", .{});
+    const zig_lib = zig_dep.path("lib");
 
     const repl_options = b.addOptions();
     const repl_options_module = repl_options.createModule();
-    repl_options.addOptionPathDirectory("zig_lib", zig_dep.path("lib"));
+    repl_options.addOptionPathDirectory("zig_lib", zig_lib);
     repl_options.addOptionPathUntracked("cache_dir", std.Build.LazyPath.cache_root.path(b, "repl-session"));
 
     const compiler = compiler_build.module(b, target, optimize);
-    const zig_lib = zig_dep.path("lib");
     const modules = createModules(b, target, optimize, compiler, repl_options_module, zig_lib);
 
     const exe_module = b.createModule(.{
@@ -35,7 +35,7 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     const exe = b.addExecutable(.{
         .name = "zig_repl",
         .root_module = exe_module,
-        .zig_lib_dir = zig_dep.path("lib"),
+        .zig_lib_dir = zig_lib,
     });
     b.installArtifact(exe);
 
@@ -63,7 +63,7 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     const wasm = b.addExecutable(.{
         .name = "zig_repl",
         .root_module = wasm_module,
-        .zig_lib_dir = zig_dep.path("lib"),
+        .zig_lib_dir = zig_lib,
     });
     wasm.rdynamic = true;
     wasm.entry = .disabled;
@@ -92,12 +92,12 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
         .source_dir = b.addObject(.{
             .name = "zig_repl",
             .root_module = modules.repl,
-            .zig_lib_dir = zig_dep.path("lib"),
+            .zig_lib_dir = zig_lib,
         }).getEmittedDocs(),
     }).step);
 
     const pack_std = b.addRunArtifact(pack_tool);
-    pack_std.addDirectoryArg(zig_dep.path("lib"));
+    pack_std.addDirectoryArg(zig_lib);
     const std_targz = pack_std.addOutputFileArg("lib.tar.gz");
     _ = pack_std.addDepFileOutputArg2("lib.d", .{});
 
@@ -124,7 +124,7 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     for (test_modules) |test_module| {
         const tests = b.addTest(.{
             .root_module = test_module,
-            .zig_lib_dir = zig_dep.path("lib"),
+            .zig_lib_dir = zig_lib,
             .filters = test_filters,
         });
         test_step.dependOn(&b.addRunArtifact(tests).step);
