@@ -17,7 +17,7 @@ The Legalize feature
 replaces a store through a packed pointer with a non-packed `load` and `store` around
 [`bit_and`](bit_and.md), [`bit_or`](bit_or.md) and [`shl`](shl.md).
 
-For the example below as the body of a runtime function, as the explorer lowers it (ReleaseSmall,
+For the example below as the body of a runtime function, lowered by the explorer (ReleaseSmall,
 so runtime safety is off), with the debug-info instructions left out and `?` marking memory
 nothing has written yet:
 

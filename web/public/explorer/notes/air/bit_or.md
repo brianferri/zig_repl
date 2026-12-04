@@ -10,7 +10,7 @@ analyzes the ZIR instruction `bit_or` it produces into this one.
 [`zirBitwise`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig)
 accepts integer and `bool` operands after peer type resolution. The keyword `or` evaluates its
 right side only when the left is `false`, and is a ZIR instruction of its own, `bool_br_or`. Sema
-also emits `bit_or` itself to combine two conditions of a safety check, as in the
+also emits `bit_or` itself to combine two conditions of a safety check, for example in the
 [division overflow check](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L14489).
 
 For `0b1100 | 0b1010` on a `u8`, bit by bit:

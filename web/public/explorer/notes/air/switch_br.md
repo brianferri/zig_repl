@@ -14,7 +14,7 @@ plus a branch hint per case and one for the else. Control goes to the body of th
 or range matches the operand, or to the else body.
 
 For `return switch (x) { 0 => 100, 1...5 => 200, else => 300 };`, `x` being a `u8` parameter,
-`%0`, as the explorer lowers it, with the debug-info instructions left out:
+`%0`, lowered by the explorer, with the debug-info instructions left out:
 
 ```
 %2 = block(u32, ...)

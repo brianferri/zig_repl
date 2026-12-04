@@ -5,7 +5,7 @@
 
 From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air.zig#L691).
 The doc comment uses the name's words; it also covers unions, and its TODO plans the name
-`agg_field_ptr`, as in [`agg_field_val`](agg_field_val.md).
+`agg_field_ptr` (see [`agg_field_val`](agg_field_val.md)).
 [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L653)
 emits it to reach a field through a pointer: `s.f = v` on a `var`, `&s.f`, `p.f` for a pointer
 `p`.

@@ -20,7 +20,7 @@ The `mm` form carries that note in the SDM.
 "Multiply packed signed word integers and store low result" (Section 5.4.3).
 
 The low 16 bits of a product are the same for signed and unsigned words, so they are the product
-wrapped around the way `*%` does. On a target with SSE2, the x86 backend emits the `xmm` form for
+wrapped around, matching `*%`. On a target with SSE2, the x86 backend emits the `xmm` form for
 `*%` on a vector of words of up to 16 bytes
 ([`CodeGen.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/codegen/x86_64/CodeGen.zig#L26011));
 a target with AVX gets [`vpmullw`](vpmullw.md), whose case comes first

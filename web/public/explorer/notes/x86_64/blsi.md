@@ -11,7 +11,7 @@
 
 The letters follow the entry title, Extract Lowest Set Isolated Bit, with the B of Bit first.
 
-For `blsi eax, ebx` with `ebx = 0x68`, computed the way the entry's Operation section does,
+For `blsi eax, ebx` with `ebx = 0x68`, computed by the entry's Operation section,
 `(-SRC) bitwiseAND (SRC)`:
 
 ```

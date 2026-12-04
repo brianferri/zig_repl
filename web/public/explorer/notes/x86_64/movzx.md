@@ -18,7 +18,7 @@
 The `r/m8` rows carry that note in the SDM.
 
 Zero extension fills the new high bits with zeros, so an unsigned value stays the same when it
-widens, the way a `u8` coerces to a `u32`:
+widens, matching a `u8` coerced to a `u32`:
 
 ```zig
 @as(u32, @as(u8, 0xfe)) == 0x0000_00fe

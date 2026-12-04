@@ -19,8 +19,8 @@ The `mm` form carries that note in the SDM.
 [Volume 1](https://cdrdv2-public.intel.com/929351/253665-093-sdm-vol-1.pdf) of the SDM lists it as
 "Subtract packed signed word integers with signed saturation" (Section 5.4.3).
 
-A difference above 7FFFH stores 7FFFH and a difference below 8000H stores 8000H, the way `-|`
-clamps an `i16`. On a target with SSE2, the x86 backend emits the `xmm` form for `-|` on a vector
+A difference above 7FFFH stores 7FFFH and a difference below 8000H stores 8000H, matching `-|`
+on an `i16`. On a target with SSE2, the x86 backend emits the `xmm` form for `-|` on a vector
 of `i16` of up to 16 bytes
 ([`CodeGen.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/codegen/x86_64/CodeGen.zig#L17260));
 a target with AVX gets [`vpsubsw`](vpsubsw.md), whose case comes first. The `mm` case before both

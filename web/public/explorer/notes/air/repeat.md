@@ -13,7 +13,7 @@ when the analyzed body doesn't end in a `noreturn` instruction. In a comptime sc
 Legalize also emits `repeat` for the loops it builds.
 
 For `while (i < n) : (i += 1) total +%= i;`, `%0` being `n` and `%2` and `%6` the `alloc`s of
-`total` and `i`, as the explorer lowers it (ReleaseSmall, so runtime safety is off), with the
+`total` and `i`, lowered by the explorer (ReleaseSmall, so runtime safety is off), with the
 debug-info instructions left out:
 
 ```

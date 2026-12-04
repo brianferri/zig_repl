@@ -31,7 +31,7 @@
 
 The 8-bit register forms carry that note in the SDM.
 
-The destination gets only the low bits, so the difference wraps around the way `-%` does, and CF
+The destination gets only the low bits, so the difference wraps around, matching `-%`, and CF
 is set to mark the overflow in the unsigned result:
 
 ```zig

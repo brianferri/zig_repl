@@ -15,7 +15,7 @@ once the stores have fixed its type. Inside an inlined call,
 [the return value gets an `alloc`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L3079)
 in place of `ret_ptr`.
 
-For a function whose body is `var x: u8 = 1; x += 41; return x;`, as the explorer lowers it
+For a function whose body is `var x: u8 = 1; x += 41; return x;`, lowered by the explorer
 (ReleaseSmall, so runtime safety is off), with the debug-info instructions left out and `?`
 marking memory nothing has written yet:
 

@@ -19,7 +19,7 @@ The `mm` form carries that note in the SDM.
 [Volume 1](https://cdrdv2-public.intel.com/929351/253665-093-sdm-vol-1.pdf) of the SDM lists it as
 "Subtract packed word integers" (Section 5.4.3).
 
-Each word stores only its low 16 bits, so every lane wraps around the way `-%` does. On a target
+Each word stores only its low 16 bits, so every lane wraps around, matching `-%`. On a target
 with SSE2, the x86 backend emits the `xmm` form for `-%` on a vector of words of up to 16 bytes
 ([`CodeGen.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/codegen/x86_64/CodeGen.zig#L13439));
 a target with AVX gets [`vpsubw`](vpsubw.md), whose case comes first

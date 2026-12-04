@@ -31,8 +31,8 @@
 
 The 8-bit register forms carry that note in the SDM.
 
-It subtracts the way `sub` does and stores only the flags. The entry says the conditions the Jcc,
-CMOVcc and SETcc instructions test are based on the results of a CMP.
+It computes [`sub`](sub.md)'s subtraction and stores only the flags. The entry says the
+conditions the Jcc, CMOVcc and SETcc instructions test are based on the results of a CMP.
 
 For `cmp al, bl` with `al = 0x9c` and `bl = 0x32`, the difference it computes and the flags it
 leaves:

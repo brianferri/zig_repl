@@ -16,8 +16,8 @@
 
 The MMX register form carries that note in the SDM.
 
-The entry title gives the name up to the S; the W is the 16-bit words it subtracts, as in
-[`phsubw`](phsubw.md), which the SDM's Appendix B calls Packed Horizontal Subtract Words.
+The entry title gives the name up to the S; the W is the 16-bit words it subtracts (see
+[`phsubw`](phsubw.md), which the SDM's Appendix B calls Packed Horizontal Subtract Words).
 
 Each result word is the lower word of a neighbouring pair minus the upper one, clamped to the
 signed word range. For `phsubsw xmm1, xmm2`, word 0 on the right:

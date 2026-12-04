@@ -16,7 +16,7 @@
 
 The `r/m8` row carries that note in the SDM.
 
-Subtracting from 0 wraps the way `-%` does, so negating 1 in a byte gives `0xff`:
+Subtracting from 0 wraps, matching `-%`, so negating 1 in a byte gives `0xff`:
 
 ```zig
 -%@as(u8, 1) == 0xff

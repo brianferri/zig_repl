@@ -18,7 +18,7 @@ lowers `@floor`, `@ceil` and `@trunc` to it with the mode down, up and toward ze
 ```
 
 For `roundpd xmm1, xmm2, imm8` on those values, lane 0 on the right, under each mode bits 3:0 of
-imm8 can pick (bit 3 set, as the backend sets it):
+imm8 can pick (bit 3 set, the backend's setting):
 
 ```
 lane                     1     0

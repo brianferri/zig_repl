@@ -15,7 +15,7 @@ SDM](https://cdrdv2-public.intel.com/929352/325383-093-sdm-vol-2abcd.pdf), Volum
 A.2.4.4, page A-5).
 
 For `vroundps ymm1, ymm2, imm8`, lane 0 on the right, under each mode bits 3:0 of imm8 can pick
-(bit 3 set, as the backend sets it):
+(bit 3 set, the backend's setting):
 
 ```
 lane                      7      6      5      4      3      2      1      0

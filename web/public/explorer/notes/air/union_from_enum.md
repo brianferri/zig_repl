@@ -4,7 +4,7 @@
 > (i.e. all payloads are equivalent to `void`). Uses the `ty_op` field.
 
 From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air.zig#L334).
-The name reads as the doc comment does: a union from an enum.
+The name and the doc comment say the same thing: a union from an enum.
 
 [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L30619)
 emits it when coercing a runtime enum value to a tagged union whose fields all have one possible

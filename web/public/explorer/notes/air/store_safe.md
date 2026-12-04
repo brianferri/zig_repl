@@ -13,7 +13,8 @@ turns it on.
 
 The [langref](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L799)
 gives the reason for the `0xaa` bytes: "This is to catch bugs early, and to help detect use of
-undefined memory in a debugger." A store of an ordinary value behaves as `store` does.
+undefined memory in a debugger." A store of an ordinary value is a plain store (see
+[`store`](store.md)).
 
 ## Related
 

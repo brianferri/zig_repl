@@ -15,7 +15,7 @@ The operand is a `bool`. The payload contains the then body, the else body and a
 each, which [`@branchHint`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L4609)
 sets. Sema emits `cond_br` only when the condition is runtime-known.
 
-For `return f(x) catch 0;`, `f` returning `!u8`, as the explorer lowers it, with the debug-info
+For `return f(x) catch 0;`, `f` returning `!u8`, lowered by the explorer, with the debug-info
 instructions left out and long types shortened to `...`:
 
 ```

@@ -19,8 +19,8 @@ turns the pair into a [`loop`](loop.md) around a `switch_br`.
 
 For
 `sw: switch (start) { 0 => { n +%= 1; continue :sw 1; }, 1 => n +%= 10, else => {} }`,
-`%0` being the `u8` parameter `start` and `%2` the `alloc` of a `u8` `n`, as the explorer lowers
-it, with the debug-info instructions left out:
+`%0` being the `u8` parameter `start` and `%2` the `alloc` of a `u8` `n`, lowered by the explorer,
+with the debug-info instructions left out:
 
 ```
 %6!= block(void, ...)

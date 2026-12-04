@@ -31,7 +31,7 @@ forms.
 The SDM's description gives the name: "The shift arithmetic left (SAL) and shift logical left (SHL)
 instructions perform the same operation". Both use the opcodes above.
 
-Bits shifted past the top are lost, the way they are with `<<`, and the last one lands in CF:
+Bits shifted past the top are lost, matching `<<`, and the last one lands in CF:
 
 ```zig
 @as(u8, 0x81) << 1

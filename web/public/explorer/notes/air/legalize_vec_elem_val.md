@@ -8,7 +8,7 @@
 
 From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air.zig#L1021).
 The name is the pass that emits it, `Legalize`, then the operation, the value of a vector element,
-as in [`array_elem_val`](array_elem_val.md). Sema never emits it.
+(see [`array_elem_val`](array_elem_val.md)). Sema never emits it.
 
 Legalize
 [emits it](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air/Legalize.zig#L1153)

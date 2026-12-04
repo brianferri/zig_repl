@@ -19,7 +19,7 @@ The `mm` form carries that note in the SDM.
 [Volume 1](https://cdrdv2-public.intel.com/929351/253665-093-sdm-vol-1.pdf) of the SDM lists it as
 "Add packed signed byte integers with signed saturation" (Section 5.4.3).
 
-A sum above 7FH stores 7FH and a sum below 80H stores 80H, the way `+|` clamps an `i8`. On a
+A sum above 7FH stores 7FH and a sum below 80H stores 80H, matching `+|` on an `i8`. On a
 target with SSE2, the x86 backend emits the `xmm` form for `+|` on a vector of `i8` of up to 16
 bytes
 ([`CodeGen.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/codegen/x86_64/CodeGen.zig#L6691));

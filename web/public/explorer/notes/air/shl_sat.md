@@ -21,7 +21,7 @@ For `0b0110_0000 <<| 2` on a `u8`:
 bit                9   8   7   6   5   4   3   2   1   0
 a = 0b0110_0000            0   1   1   0   0   0   0   0
 a shifted by 2     0   1   1   0   0   0   0   0   0   0
-                         [    the 8 bits a u8 holds     ]
+                         [      the 8 bits of a u8      ]
 a <<| 2 = 255              1   1   1   1   1   1   1   1
 ```
 

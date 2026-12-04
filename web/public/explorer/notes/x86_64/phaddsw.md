@@ -16,8 +16,8 @@
 
 The MMX register form carries that note in the SDM.
 
-The entry title gives the name up to the S; the W is the 16-bit words it adds, as in
-[`phaddw`](phaddw.md), which the SDM's Appendix B calls Packed Horizontal Add Words.
+The entry title gives the name up to the S; the W is the 16-bit words it adds (see
+[`phaddw`](phaddw.md), which the SDM's Appendix B calls Packed Horizontal Add Words).
 
 Each result word is the sum of a pair of neighbouring words, clamped to the signed word range. For
 `phaddsw xmm1, xmm2`, word 0 on the right:

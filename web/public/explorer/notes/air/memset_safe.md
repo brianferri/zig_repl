@@ -12,7 +12,7 @@ when the block wants safety.
 
 The [langref](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L799)
 gives the reason for the `0xaa` bytes: "This is to catch bugs early, and to help detect use of
-undefined memory in a debugger." A defined value fills the region as `memset` does.
+undefined memory in a debugger." A defined value fills the region (see [`memset`](memset.md)).
 
 ## Related
 

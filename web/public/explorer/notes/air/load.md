@@ -14,7 +14,7 @@ The type is the loaded value's type, the pointer's child type. The Legalize feat
 replaces a load through a packed pointer with a non-packed `load`, a [`shr`](shr.md) and a
 [`trunc`](trunc.md).
 
-For the example below as the body of a runtime function, as the explorer lowers it (ReleaseSmall,
+For the example below as the body of a runtime function, lowered by the explorer (ReleaseSmall,
 so runtime safety is off), with the debug-info instructions left out and `?` marking memory
 nothing has written yet:
 

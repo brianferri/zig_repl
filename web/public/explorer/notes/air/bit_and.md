@@ -10,7 +10,7 @@ analyzes the ZIR instruction `bit_and` it produces into this one.
 [`zirBitwise`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig)
 accepts integer and `bool` operands after peer type resolution. The keyword `and` evaluates its
 right side only when the left is `true`, and is a ZIR instruction of its own, `bool_br_and`. Sema
-also emits `bit_and` itself to combine two conditions of a safety check, as in
+also emits `bit_and` itself to combine two conditions of a safety check, for example in
 [`@errorFromInt`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L7714).
 
 For `0b1100 & 0b1010` on a `u8`, bit by bit:
