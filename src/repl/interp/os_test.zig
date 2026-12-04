@@ -22,9 +22,14 @@ test "std's allocators map, unmap and remap pages through the system calls" {
             .src = &.{
                 std_import,
                 "var n: u32 = 100;",
-                "blk: { const allocator = std.heap.smp_allocator; " ++
-                    "const s = allocator.alloc(u32, 100) catch unreachable; " ++
-                    "defer allocator.free(s); s[99] = 7; break :blk s[99] + n; }",
+                \\blk: {
+                \\    const allocator = std.heap.smp_allocator;
+                \\    const s = allocator.alloc(u32, 100) catch unreachable;
+                \\    defer allocator.free(s);
+                \\    s[99] = 7;
+                \\    break :blk s[99] + n;
+                \\}
+                ,
             },
             .rendered = "107",
         },
@@ -33,10 +38,16 @@ test "std's allocators map, unmap and remap pages through the system calls" {
             .src = &.{
                 std_import,
                 "var n: u32 = 0;",
-                "blk: { var list: std.ArrayList(u32) = .empty; " ++
-                    "defer list.deinit(std.heap.page_allocator); " ++
-                    "for (0..5000) |i| list.append(std.heap.page_allocator, @intCast(i)) " ++
-                    "catch unreachable; break :blk list.items[4999] + list.items[1] + n; }",
+                \\blk: {
+                \\    var list: std.ArrayList(u32) = .empty;
+                \\    defer list.deinit(std.heap.page_allocator);
+                \\    for (0..5000) |i| list.append(
+                \\        std.heap.page_allocator,
+                \\        @intCast(i),
+                \\    ) catch unreachable;
+                \\    break :blk list.items[4999] + list.items[1] + n;
+                \\}
+                ,
             },
             .rendered = "5000",
         },
@@ -93,8 +104,10 @@ test "a stack trace names each running function and its source line" {
     try expectOutputContains(&.{
         std_import,
         "var n: u32 = 0;",
-        "fn innermost() void { " ++
-            "std.debug.dumpCurrentStackTrace(.{ .allow_unsafe_unwind = true }); }",
+        \\fn innermost() void {
+        \\    std.debug.dumpCurrentStackTrace(.{ .allow_unsafe_unwind = true });
+        \\}
+        ,
         "fn outer() void { innermost(); }",
         "blk: { outer(); break :blk n; }",
     }, &.{
@@ -240,17 +253,22 @@ test "@trap ends the process with SIGILL, even while the program blocks it" {
 test "@breakpoint ends the process with SIGTRAP when it isn't being debugged" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
 
-    // ? `@breakpoint` is valid only in a function scope, and a line's result type is `@TypeOf` the
-    // line outside one (see `Session.evalExpr`), so a function runs it.
     try compliance.expectDiagnostic(
         a,
-        &.{
-            "var n: u8 = 0;",
-            "fn hit() void { @breakpoint(); }",
-            "blk: { if (n == 0) hit(); break :blk n; }",
-        },
+        &.{ "var n: u8 = 0;", "blk: { if (n == 0) @breakpoint(); break :blk n; }" },
         "the program was terminated by signal 5 (SIGTRAP)",
     );
+}
+
+test "a line runs in a function scope, where @returnAddress and @frameAddress are valid" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    try compliance.check(a, &.{
+        // ? The interpreter makes the line's call, so its return address is 0 (see
+        // `Interpreter.enterCall`).
+        .{ .src = &.{"@returnAddress()"}, .rendered = "0" },
+        .{ .src = &.{"@frameAddress() != 0"}, .rendered = "true" },
+    });
 }
 
 test "unbounded recursion overflows the stack and ends the process with SIGSEGV" {
@@ -260,8 +278,12 @@ test "unbounded recursion overflows the stack and ends the process with SIGSEGV"
         a,
         &.{
             "var n: u64 = 0;",
-            "fn deeper(depth: u64) u64 { var local: [64]u8 = undefined; " ++
-                "local[0] = @truncate(depth); return deeper(depth + local[0]) + 1; }",
+            \\fn deeper(depth: u64) u64 {
+            \\    var local: [64]u8 = undefined;
+            \\    local[0] = @truncate(depth);
+            \\    return deeper(depth + local[0]) + 1;
+            \\}
+            ,
             "deeper(n)",
         },
         "the program was terminated by signal 11 (SIGSEGV)",

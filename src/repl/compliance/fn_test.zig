@@ -31,8 +31,11 @@ test "compliance: function calls resolve same-input and cross-line" {
         },
         .{
             .src = &.{
-                "fn fact(n: u32) u32 { return if (n == 0) 1 else n * fact(n - 1); } " ++
-                    "const r = fact(5);",
+                \\fn fact(n: u32) u32 {
+                \\    return if (n == 0) 1 else n * fact(n - 1);
+                \\}
+                \\const r = fact(5);
+                ,
                 "r",
             },
             .want = compliance.want(blk: {
@@ -113,9 +116,16 @@ test "compliance: a call resolves a fn-pointer field, binding no receiver" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { f: *const fn (u8) u8 }; " ++
-                    "const s: S = .{ .f = struct { fn dbl(x: u8) u8 { return x *% 2; } }.dbl }; " ++
-                    "break :blk s.f(3); }",
+                \\blk: {
+                \\    const S = struct { f: *const fn (u8) u8 };
+                \\    const s: S = .{ .f = struct {
+                \\        fn dbl(x: u8) u8 {
+                \\            return x *% 2;
+                \\        }
+                \\    }.dbl };
+                \\    break :blk s.f(3);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { f: *const fn (u8) u8 };
@@ -129,9 +139,17 @@ test "compliance: a call resolves a fn-pointer field, binding no receiver" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { f: *const fn (u8) u8 }; " ++
-                    "const s: S = .{ .f = struct { fn dbl(x: u8) u8 { return x *% 2; } }.dbl }; " ++
-                    "const p = &s; break :blk p.f(3); }",
+                \\blk: {
+                \\    const S = struct { f: *const fn (u8) u8 };
+                \\    const s: S = .{ .f = struct {
+                \\        fn dbl(x: u8) u8 {
+                \\            return x *% 2;
+                \\        }
+                \\    }.dbl };
+                \\    const p = &s;
+                \\    break :blk p.f(3);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { f: *const fn (u8) u8 };
@@ -147,9 +165,16 @@ test "compliance: a call resolves a fn-pointer field, binding no receiver" {
         // ? A `comptime` field's call binds through the comptime-field value itself.
         .{
             .src = &.{
-                "blk: { const S = struct { comptime f: *const fn (u8) u8 = struct { " ++
-                    "fn dbl(x: u8) u8 { return x *% 2; } }.dbl }; const s: S = .{}; " ++
-                    "break :blk s.f(21); }",
+                \\blk: {
+                \\    const S = struct { comptime f: *const fn (u8) u8 = struct {
+                \\        fn dbl(x: u8) u8 {
+                \\            return x *% 2;
+                \\        }
+                \\    }.dbl };
+                \\    const s: S = .{};
+                \\    break :blk s.f(21);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct {
@@ -165,9 +190,16 @@ test "compliance: a call resolves a fn-pointer field, binding no receiver" {
         },
         .{
             .src = &.{
-                "blk: { const U = union(enum) { f: *const fn (u8) u8, g: u8 }; " ++
-                    "const u: U = .{ .f = struct { fn inc(x: u8) u8 { return x +% 1; } }.inc }; " ++
-                    "break :blk u.f(4); }",
+                \\blk: {
+                \\    const U = union(enum) { f: *const fn (u8) u8, g: u8 };
+                \\    const u: U = .{ .f = struct {
+                \\        fn inc(x: u8) u8 {
+                \\            return x +% 1;
+                \\        }
+                \\    }.inc };
+                \\    break :blk u.f(4);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const U = union(enum) { f: *const fn (u8) u8, g: u8 };
@@ -249,8 +281,15 @@ test "compliance: a later arg's result type resolves from an earlier comptime pa
         // ? @intCast's destination is the dependent param type T, bound by the first arg.
         .{
             .src = &.{
-                "blk: { const F = struct { fn f(comptime T: type, x: T) T { return x; } }; " ++
-                    "break :blk F.f(u32, @intCast(@as(u64, 7))); }",
+                \\blk: {
+                \\    const F = struct {
+                \\        fn f(comptime T: type, x: T) T {
+                \\            return x;
+                \\        }
+                \\    };
+                \\    break :blk F.f(u32, @intCast(@as(u64, 7)));
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const F = struct {
@@ -279,9 +318,16 @@ test "compliance: a later arg's result type resolves from an earlier comptime pa
         // comptime_int, so it peers with a concrete int instead of reading as runtime.
         .{
             .src = &.{
-                "blk: { const F = struct { fn f(x: f64) i32 { " ++
-                    "const b: comptime_int = @sizeOf(@TypeOf(x)); return @as(i32, 5) - b; } }; " ++
-                    "break :blk F.f(2.0); }",
+                \\blk: {
+                \\    const F = struct {
+                \\        fn f(x: f64) i32 {
+                \\            const b: comptime_int = @sizeOf(@TypeOf(x));
+                \\            return @as(i32, 5) - b;
+                \\        }
+                \\    };
+                \\    break :blk F.f(2.0);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const F = struct {

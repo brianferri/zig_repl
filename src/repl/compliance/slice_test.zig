@@ -51,8 +51,12 @@ test "compliance: slices -- coercion from a string literal, .len, indexing" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum { north, east }; const s: []const u8 = @tagName(E.east); " ++
-                    "break :blk s[0]; }",
+                \\blk: {
+                \\    const E = enum { north, east };
+                \\    const s: []const u8 = @tagName(E.east);
+                \\    break :blk s[0];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum { north, east };
@@ -156,8 +160,13 @@ test "compliance: array element store" {
         },
         .{
             .src = &.{
-                "blk: { var arr = [_]u8{ 1, 2, 3 }; arr[0] = 10; arr[2] = 30; " ++
-                    "break :blk arr[0] + arr[2]; }",
+                \\blk: {
+                \\    var arr = [_]u8{ 1, 2, 3 };
+                \\    arr[0] = 10;
+                \\    arr[2] = 30;
+                \\    break :blk arr[0] + arr[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var arr = [_]u8{ 1, 2, 3 };
@@ -188,8 +197,12 @@ test "compliance: array slicing (a[start..end])" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const arr = [_]u8{ 10, 20, 30, 40 }; const s = arr[1..3]; " ++
-                    "break :blk s.len; }",
+                \\blk: {
+                \\    const arr = [_]u8{ 10, 20, 30, 40 };
+                \\    const s = arr[1..3];
+                \\    break :blk s.len;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr = [_]u8{ 10, 20, 30, 40 };
@@ -199,8 +212,12 @@ test "compliance: array slicing (a[start..end])" {
         },
         .{
             .src = &.{
-                "blk: { const arr = [_]u8{ 10, 20, 30, 40 }; const s = arr[1..3]; " ++
-                    "break :blk s[0]; }",
+                \\blk: {
+                \\    const arr = [_]u8{ 10, 20, 30, 40 };
+                \\    const s = arr[1..3];
+                \\    break :blk s[0];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr = [_]u8{ 10, 20, 30, 40 };
@@ -210,8 +227,12 @@ test "compliance: array slicing (a[start..end])" {
         },
         .{
             .src = &.{
-                "blk: { const arr = [_]u8{ 10, 20, 30, 40 }; const s = arr[1..3]; " ++
-                    "break :blk s[1]; }",
+                \\blk: {
+                \\    const arr = [_]u8{ 10, 20, 30, 40 };
+                \\    const s = arr[1..3];
+                \\    break :blk s[1];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr = [_]u8{ 10, 20, 30, 40 };
@@ -221,8 +242,12 @@ test "compliance: array slicing (a[start..end])" {
         },
         .{
             .src = &.{
-                "blk: { const arr = [_]u8{ 10, 20, 30, 40 }; const s = arr[0..4]; " ++
-                    "break :blk s[3]; }",
+                \\blk: {
+                \\    const arr = [_]u8{ 10, 20, 30, 40 };
+                \\    const s = arr[0..4];
+                \\    break :blk s[3];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr = [_]u8{ 10, 20, 30, 40 };
@@ -232,8 +257,12 @@ test "compliance: array slicing (a[start..end])" {
         },
         .{
             .src = &.{
-                "blk: { const arr = [_]u8{ 10, 20, 30, 40 }; const s = arr[1..3]; " ++
-                    "break :blk s[2]; }",
+                \\blk: {
+                \\    const arr = [_]u8{ 10, 20, 30, 40 };
+                \\    const s = arr[1..3];
+                \\    break :blk s[2];
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -251,8 +280,13 @@ test "compliance: array slicing (a[start..end])" {
         },
         .{
             .src = &.{
-                "blk: { const arr = [_]u8{ 10, 20, 30 }; const s = arr[0..2]; const p = &s.len; " ++
-                    "break :blk p.*; }",
+                \\blk: {
+                \\    const arr = [_]u8{ 10, 20, 30 };
+                \\    const s = arr[0..2];
+                \\    const p = &s.len;
+                \\    break :blk p.*;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr = [_]u8{ 10, 20, 30 };
@@ -278,8 +312,12 @@ test "compliance: slicing a slice and a string literal" {
         },
         .{
             .src = &.{
-                "blk: { const s: []const u8 = \"hello\"; const t = s[1..4]; " ++
-                    "break :blk t[0] + t[2]; }",
+                \\blk: {
+                \\    const s: []const u8 = "hello";
+                \\    const t = s[1..4];
+                \\    break :blk t[0] + t[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const s: []const u8 = "hello";
@@ -289,8 +327,13 @@ test "compliance: slicing a slice and a string literal" {
         },
         .{
             .src = &.{
-                "blk: { const arr = [_]u8{ 10, 20, 30, 40 }; const s = arr[0..3]; " ++
-                    "const t = s[1..3]; break :blk t[0] + t[1]; }",
+                \\blk: {
+                \\    const arr = [_]u8{ 10, 20, 30, 40 };
+                \\    const s = arr[0..3];
+                \\    const t = s[1..3];
+                \\    break :blk t[0] + t[1];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr = [_]u8{ 10, 20, 30, 40 };
@@ -367,8 +410,12 @@ test "compliance: slicing a comptime-only array at a non-zero start" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const arr: [3]type = .{ u8, u16, bool }; const s = arr[1..3]; " ++
-                    "break :blk s[0] == u16 and s[1] == bool; }",
+                \\blk: {
+                \\    const arr: [3]type = .{ u8, u16, bool };
+                \\    const s = arr[1..3];
+                \\    break :blk s[0] == u16 and s[1] == bool;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr: [3]type = .{ u8, u16, bool };
@@ -378,8 +425,11 @@ test "compliance: slicing a comptime-only array at a non-zero start" {
         },
         .{
             .src = &.{
-                "blk: { const arr: [3]type = .{ u8, u16, bool }; " ++
-                    "break :blk arr[2..3][0] == bool; }",
+                \\blk: {
+                \\    const arr: [3]type = .{ u8, u16, bool };
+                \\    break :blk arr[2..3][0] == bool;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr: [3]type = .{ u8, u16, bool };
@@ -393,8 +443,12 @@ test "compliance: storing through a pointer-to-array writes the sub-array range"
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { var d = [_]u8{ 1, 2, 3, 4 }; d[1..3].* = .{ 8, 9 }; " ++
-                    "break :blk d[0] + d[1] + d[2] + d[3]; }",
+                \\blk: {
+                \\    var d = [_]u8{ 1, 2, 3, 4 };
+                \\    d[1..3].* = .{ 8, 9 };
+                \\    break :blk d[0] + d[1] + d[2] + d[3];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var d = [_]u8{ 1, 2, 3, 4 };

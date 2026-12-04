@@ -10,8 +10,12 @@ test "compliance: @fieldParentPtr recovers the parent pointer" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { a: u32, b: u32 }; var s: S = .{ .a = 1, .b = 7 }; " ++
-                    "break :blk @as(*S, @fieldParentPtr(\"b\", &s.b)).a; }",
+                \\blk: {
+                \\    const S = struct { a: u32, b: u32 };
+                \\    var s: S = .{ .a = 1, .b = 7 };
+                \\    break :blk @as(*S, @fieldParentPtr("b", &s.b)).a;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { a: u32, b: u32 };
@@ -21,10 +25,13 @@ test "compliance: @fieldParentPtr recovers the parent pointer" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { a: u32, b: u32, c: u32 }; " ++
-                    "var s: S = .{ .a = 10, .b = 20, .c = 30 }; " ++
-                    "break :blk @as(*S, @fieldParentPtr(\"c\", &s.c)).a + " ++
-                    "@as(*S, @fieldParentPtr(\"b\", &s.b)).c; }",
+                \\blk: {
+                \\    const S = struct { a: u32, b: u32, c: u32 };
+                \\    var s: S = .{ .a = 10, .b = 20, .c = 30 };
+                \\    break :blk @as(*S, @fieldParentPtr("c", &s.c)).a +
+                \\        @as(*S, @fieldParentPtr("b", &s.b)).c;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { a: u32, b: u32, c: u32 };
@@ -35,8 +42,12 @@ test "compliance: @fieldParentPtr recovers the parent pointer" {
         },
         .{
             .src = &.{
-                "blk: { const U = union { a: u32, b: u32 }; var u: U = .{ .b = 42 }; " ++
-                    "break :blk @as(*U, @fieldParentPtr(\"b\", &u.b)).b; }",
+                \\blk: {
+                \\    const U = union { a: u32, b: u32 };
+                \\    var u: U = .{ .b = 42 };
+                \\    break :blk @as(*U, @fieldParentPtr("b", &u.b)).b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const U = union { a: u32, b: u32 };
@@ -46,8 +57,12 @@ test "compliance: @fieldParentPtr recovers the parent pointer" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { x: u8, y: u16 }; var s: S = .{ .x = 3, .y = 500 }; " ++
-                    "break :blk @as(*S, @alignCast(@fieldParentPtr(\"x\", &s.x))).y; }",
+                \\blk: {
+                \\    const S = struct { x: u8, y: u16 };
+                \\    var s: S = .{ .x = 3, .y = 500 };
+                \\    break :blk @as(*S, @alignCast(@fieldParentPtr("x", &s.x))).y;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { x: u8, y: u16 };
@@ -131,8 +146,11 @@ test "compliance: a bitpack struct value round-trips through @bitCast" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "@as(u8, @bitCast(@as(bitpack struct(u8) { a: u4, b: u4 }, " ++
-                    "@bitCast(@as(u8, 0x21)))))",
+                \\@as(u8, @bitCast(@as(
+                \\    bitpack struct(u8) { a: u4, b: u4 },
+                \\    @bitCast(@as(u8, 0x21)),
+                \\)))
+                ,
             },
             .want = compliance.want(
                 @as(
@@ -174,8 +192,12 @@ test "compliance: an undefined bitpack field packs as zero bits, as comptime pac
             .src = &.{
                 "var n: u4 = 2;",
                 "const PS = bitpack struct(u8) { lo: u4, hi: u4 };",
-                "blk: { var p: PS = .{ .lo = n, .hi = n }; p.hi = undefined; " ++
-                    "break :blk @backingInt(p); }",
+                \\blk: {
+                \\    var p: PS = .{ .lo = n, .hi = n };
+                \\    p.hi = undefined;
+                \\    break :blk @backingInt(p);
+                \\}
+                ,
             },
             .want = compliance.want(comptime blk: {
                 var p: PS = .{ .lo = 2, .hi = 2 };
@@ -219,8 +241,11 @@ test "compliance: a bitpack struct literal packs fields into the backing int" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 }; " ++
-                    "break :blk x.a; }",
+                \\blk: {
+                \\    const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 };
+                \\    break :blk x.a;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 };
@@ -229,8 +254,11 @@ test "compliance: a bitpack struct literal packs fields into the backing int" {
         },
         .{
             .src = &.{
-                "blk: { const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 }; " ++
-                    "break :blk x.b; }",
+                \\blk: {
+                \\    const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 };
+                \\    break :blk x.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const x: bitpack struct(u8) { a: u4, b: u4 } = .{ .a = 1, .b = 2 };
@@ -274,8 +302,11 @@ test "compliance: bitpack struct field access extracts the field bits" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21)); " ++
-                    "break :blk x.a; }",
+                \\blk: {
+                \\    const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21));
+                \\    break :blk x.a;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21));
@@ -284,8 +315,11 @@ test "compliance: bitpack struct field access extracts the field bits" {
         },
         .{
             .src = &.{
-                "blk: { const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21)); " ++
-                    "break :blk x.b; }",
+                \\blk: {
+                \\    const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21));
+                \\    break :blk x.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const x: bitpack struct(u8) { a: u4, b: u4 } = @bitCast(@as(u8, 0x21));
@@ -420,8 +454,13 @@ test "compliance: struct and union field pointers" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { a: u32, b: u32 }; const s: S = .{ .a = 3, .b = 4 }; " ++
-                    "const p = &s.b; break :blk p.*; }",
+                \\blk: {
+                \\    const S = struct { a: u32, b: u32 };
+                \\    const s: S = .{ .a = 3, .b = 4 };
+                \\    const p = &s.b;
+                \\    break :blk p.*;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { a: u32, b: u32 };
@@ -432,8 +471,14 @@ test "compliance: struct and union field pointers" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { a: u32, b: u32 }; var s: S = .{ .a = 3, .b = 4 }; " ++
-                    "const p = &s.a; p.* = 10; break :blk s.a + s.b; }",
+                \\blk: {
+                \\    const S = struct { a: u32, b: u32 };
+                \\    var s: S = .{ .a = 3, .b = 4 };
+                \\    const p = &s.a;
+                \\    p.* = 10;
+                \\    break :blk s.a + s.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { a: u32, b: u32 };
@@ -445,8 +490,13 @@ test "compliance: struct and union field pointers" {
         },
         .{
             .src = &.{
-                "blk: { const Inner = struct { x: u32 }; const S = struct { inner: Inner }; " ++
-                    "const s: S = .{ .inner = .{ .x = 7 } }; break :blk (&s.inner.x).*; }",
+                \\blk: {
+                \\    const Inner = struct { x: u32 };
+                \\    const S = struct { inner: Inner };
+                \\    const s: S = .{ .inner = .{ .x = 7 } };
+                \\    break :blk (&s.inner.x).*;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const Inner = struct { x: u32 };
@@ -457,8 +507,12 @@ test "compliance: struct and union field pointers" {
         },
         .{
             .src = &.{
-                "blk: { const U = union(enum) { a: u32, b: u32 }; const u: U = .{ .a = 9 }; " ++
-                    "break :blk (&u.a).*; }",
+                \\blk: {
+                \\    const U = union(enum) { a: u32, b: u32 };
+                \\    const u: U = .{ .a = 9 };
+                \\    break :blk (&u.a).*;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const U = union(enum) { a: u32, b: u32 };
@@ -468,8 +522,12 @@ test "compliance: struct and union field pointers" {
         },
         .{
             .src = &.{
-                "blk: { const U = union(enum) { a: u32, b: u32 }; const u: U = .{ .a = 9 }; " ++
-                    "break :blk (&u.b).*; }",
+                \\blk: {
+                \\    const U = union(enum) { a: u32, b: u32 };
+                \\    const u: U = .{ .a = 9 };
+                \\    break :blk (&u.b).*;
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -501,8 +559,11 @@ test "compliance: a pointer coerces to *anyopaque" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const p: ?*const anyopaque = &@as(u32, 5); " ++
-                    "break :blk @as(u8, @intFromBool(p != null)); }",
+                \\blk: {
+                \\    const p: ?*const anyopaque = &@as(u32, 5);
+                \\    break :blk @as(u8, @intFromBool(p != null));
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const p: ?*const anyopaque = &@as(u32, 5);
@@ -516,8 +577,12 @@ test "compliance: pointer-cast family" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const p: *const u32 = @ptrFromInt(0x1000); " ++
-                    "const q: *const u8 = @ptrCast(p); break :blk @intFromPtr(q); }",
+                \\blk: {
+                \\    const p: *const u32 = @ptrFromInt(0x1000);
+                \\    const q: *const u8 = @ptrCast(p);
+                \\    break :blk @intFromPtr(q);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const p: *const u32 = @ptrFromInt(0x1000);
@@ -555,15 +620,23 @@ test "compliance: pointer-cast family" {
         },
         .{
             .src = &.{
-                "blk: { const p: *const u32 = @ptrFromInt(0x1000); const q: *u32 = @ptrCast(p); " ++
-                    "break :blk @intFromPtr(q); }",
+                \\blk: {
+                \\    const p: *const u32 = @ptrFromInt(0x1000);
+                \\    const q: *u32 = @ptrCast(p);
+                \\    break :blk @intFromPtr(q);
+                \\}
+                ,
             },
             .reject = true,
         },
         .{
             .src = &.{
-                "blk: { const p: *volatile u32 = @ptrFromInt(0x1000); " ++
-                    "const q: *u32 = @ptrCast(p); break :blk @intFromPtr(q); }",
+                \\blk: {
+                \\    const p: *volatile u32 = @ptrFromInt(0x1000);
+                \\    const q: *u32 = @ptrCast(p);
+                \\    break :blk @intFromPtr(q);
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -574,8 +647,12 @@ test "compliance: pointer equality compares base and offset" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const a2 = [_]u8{ 1, 2, 3 }; const p: [*]const u8 = &a2; " ++
-                    "break :blk p == p; }",
+                \\blk: {
+                \\    const a2 = [_]u8{ 1, 2, 3 };
+                \\    const p: [*]const u8 = &a2;
+                \\    break :blk p == p;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const a2 = [_]u8{ 1, 2, 3 };
@@ -585,9 +662,14 @@ test "compliance: pointer equality compares base and offset" {
         },
         .{
             .src = &.{
-                "blk: { const a2 = [_]u8{ 1, 2 }; const b = [_]u8{ 3, 4 }; " ++
-                    "const pa: [*]const u8 = &a2; const pb: [*]const u8 = &b; " ++
-                    "break :blk pa == pb; }",
+                \\blk: {
+                \\    const a2 = [_]u8{ 1, 2 };
+                \\    const b = [_]u8{ 3, 4 };
+                \\    const pa: [*]const u8 = &a2;
+                \\    const pb: [*]const u8 = &b;
+                \\    break :blk pa == pb;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const a2 = [_]u8{ 1, 2 };
@@ -619,8 +701,12 @@ test "compliance: the C-pointer coercion family" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const a2 = [_]u8{ 10, 20, 30, 40 }; const c: [*c]const u8 = &a2; " ++
-                    "break :blk c[1]; }",
+                \\blk: {
+                \\    const a2 = [_]u8{ 10, 20, 30, 40 };
+                \\    const c: [*c]const u8 = &a2;
+                \\    break :blk c[1];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const a2 = [_]u8{ 10, 20, 30, 40 };
@@ -630,8 +716,13 @@ test "compliance: the C-pointer coercion family" {
         },
         .{
             .src = &.{
-                "blk: { const a2 = [_]u8{ 10, 20, 30, 40 }; const c: [*c]const u8 = &a2; " ++
-                    "const s = c[1..3]; break :blk s[0]; }",
+                \\blk: {
+                \\    const a2 = [_]u8{ 10, 20, 30, 40 };
+                \\    const c: [*c]const u8 = &a2;
+                \\    const s = c[1..3];
+                \\    break :blk s[0];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const a2 = [_]u8{ 10, 20, 30, 40 };
@@ -642,8 +733,13 @@ test "compliance: the C-pointer coercion family" {
         },
         .{
             .src = &.{
-                "blk: { const a2 = [_]u8{ 7, 8, 9 }; const c: [*c]const u8 = &a2; " ++
-                    "const m: [*]const u8 = c; break :blk m[2]; }",
+                \\blk: {
+                \\    const a2 = [_]u8{ 7, 8, 9 };
+                \\    const c: [*c]const u8 = &a2;
+                \\    const m: [*]const u8 = c;
+                \\    break :blk m[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const a2 = [_]u8{ 7, 8, 9 };
@@ -668,8 +764,12 @@ test "compliance: the C-pointer coercion family" {
         },
         .{
             .src = &.{
-                "blk: { const a2 = [_]u8{ 5, 6 }; const c: [*c]const u8 = &a2; " ++
-                    "break :blk c != null; }",
+                \\blk: {
+                \\    const a2 = [_]u8{ 5, 6 };
+                \\    const c: [*c]const u8 = &a2;
+                \\    break :blk c != null;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const a2 = [_]u8{ 5, 6 };
@@ -679,8 +779,13 @@ test "compliance: the C-pointer coercion family" {
         },
         .{
             .src = &.{
-                "blk: { const a2 = [_]u8{ 1, 2 }; const c: [*c]const u8 = &a2; " ++
-                    "const m: [*]u8 = c; break :blk m[0]; }",
+                \\blk: {
+                \\    const a2 = [_]u8{ 1, 2 };
+                \\    const c: [*c]const u8 = &a2;
+                \\    const m: [*]u8 = c;
+                \\    break :blk m[0];
+                \\}
+                ,
             },
             .reject = true,
         },

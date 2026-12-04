@@ -51,8 +51,11 @@ test "compliance: anonymous struct (.{ .a = ... }) field access" {
         },
         .{
             .src = &.{
-                "blk: { const p = .{ .x = @as(u8, 5), .z = .{ .w = 3 } }; " ++
-                    "break :blk p.x + p.z.w; }",
+                \\blk: {
+                \\    const p = .{ .x = @as(u8, 5), .z = .{ .w = 3 } };
+                \\    break :blk p.x + p.z.w;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const p = .{ .x = @as(u8, 5), .z = .{ .w = 3 } };
@@ -142,8 +145,12 @@ test "compliance: struct init and field access" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const P = struct { a: u8, b: u16 }; const p: P = .{ .b = 8, .a = 7 }; " ++
-                    "break :blk p.a; }",
+                \\blk: {
+                \\    const P = struct { a: u8, b: u16 };
+                \\    const p: P = .{ .b = 8, .a = 7 };
+                \\    break :blk p.a;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct { a: u8, b: u16 };
@@ -153,8 +160,12 @@ test "compliance: struct init and field access" {
         },
         .{
             .src = &.{
-                "blk: { const P = struct { a: u8, b: u16 }; const p: P = .{ .b = 8, .a = 7 }; " ++
-                    "break :blk p.b; }",
+                \\blk: {
+                \\    const P = struct { a: u8, b: u16 };
+                \\    const p: P = .{ .b = 8, .a = 7 };
+                \\    break :blk p.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct { a: u8, b: u16 };
@@ -164,8 +175,12 @@ test "compliance: struct init and field access" {
         },
         .{
             .src = &.{
-                "blk: { const Q = struct { x: u32, y: u32 }; " ++
-                    "const q: Q = .{ .x = 10, .y = 32 }; break :blk q.x + q.y; }",
+                \\blk: {
+                \\    const Q = struct { x: u32, y: u32 };
+                \\    const q: Q = .{ .x = 10, .y = 32 };
+                \\    break :blk q.x + q.y;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const Q = struct { x: u32, y: u32 };
@@ -175,8 +190,12 @@ test "compliance: struct init and field access" {
         },
         .{
             .src = &.{
-                "blk: { const R = struct { a: u8 }; const r: R = .{ .a = 250 }; " ++
-                    "break :blk r.a + 5; }",
+                \\blk: {
+                \\    const R = struct { a: u8 };
+                \\    const r: R = .{ .a = 250 };
+                \\    break :blk r.a + 5;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const R = struct { a: u8 };
@@ -188,9 +207,13 @@ test "compliance: struct init and field access" {
         // isn't a comptime alloc.
         .{
             .src = &.{
-                "blk: { const Inner = struct { x: u8, y: u8 = 9 }; " ++
-                    "const Outer = struct { inner: Inner, z: u8 = 3 }; " ++
-                    "const o: Outer = .{ .inner = .{ .x = 1 } }; break :blk o.inner.y + o.z; }",
+                \\blk: {
+                \\    const Inner = struct { x: u8, y: u8 = 9 };
+                \\    const Outer = struct { inner: Inner, z: u8 = 3 };
+                \\    const o: Outer = .{ .inner = .{ .x = 1 } };
+                \\    break :blk o.inner.y + o.z;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const Inner = struct { x: u8, y: u8 = 9 };
@@ -238,8 +261,15 @@ test "compliance: a struct type exposes its member declarations (P.decl)" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const P = struct { fn id(v: u8) u8 { return v; } }; " ++
-                    "break :blk @TypeOf(P.id); }",
+                \\blk: {
+                \\    const P = struct {
+                \\        fn id(v: u8) u8 {
+                \\            return v;
+                \\        }
+                \\    };
+                \\    break :blk @TypeOf(P.id);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct {
@@ -270,8 +300,15 @@ test "compliance: a struct type exposes its member declarations (P.decl)" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { const A = struct { const y: u8 = 5; }; }; " ++
-                    "break :blk S.A.y; }",
+                \\blk: {
+                \\    const S = struct {
+                \\        const A = struct {
+                \\            const y: u8 = 5;
+                \\        };
+                \\    };
+                \\    break :blk S.A.y;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct {
@@ -284,8 +321,17 @@ test "compliance: a struct type exposes its member declarations (P.decl)" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { const A = struct { const B = struct { " ++
-                    "const z: u8 = 7; }; }; }; break :blk S.A.B.z; }",
+                \\blk: {
+                \\    const S = struct {
+                \\        const A = struct {
+                \\            const B = struct {
+                \\                const z: u8 = 7;
+                \\            };
+                \\        };
+                \\    };
+                \\    break :blk S.A.B.z;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct {
@@ -318,8 +364,15 @@ test "compliance: calling a struct's namespace declaration (P.decl(args))" {
         },
         .{
             .src = &.{
-                "blk: { const P = struct { fn add(a2: u8, b: u8) u8 { return a2 + b; } }; " ++
-                    "break :blk P.add(40, 2); }",
+                \\blk: {
+                \\    const P = struct {
+                \\        fn add(a2: u8, b: u8) u8 {
+                \\            return a2 + b;
+                \\        }
+                \\    };
+                \\    break :blk P.add(40, 2);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct {
@@ -332,8 +385,15 @@ test "compliance: calling a struct's namespace declaration (P.decl(args))" {
         },
         .{
             .src = &.{
-                "blk: { const P = struct { fn sq(x: u16) u16 { return x * x; } }; " ++
-                    "break :blk P.sq(9); }",
+                \\blk: {
+                \\    const P = struct {
+                \\        fn sq(x: u16) u16 {
+                \\            return x * x;
+                \\        }
+                \\    };
+                \\    break :blk P.sq(9);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct {
@@ -351,8 +411,17 @@ test "compliance: a struct value method binds the receiver (p.method())" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8, fn get(self: @This()) u8 { return self.x; } " ++
-                    "}; const p: P = .{ .x = 9 }; break :blk p.get(); }",
+                \\blk: {
+                \\    const P = struct {
+                \\        x: u8,
+                \\        fn get(self: @This()) u8 {
+                \\            return self.x;
+                \\        }
+                \\    };
+                \\    const p: P = .{ .x = 9 };
+                \\    break :blk p.get();
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct {
@@ -367,8 +436,17 @@ test "compliance: a struct value method binds the receiver (p.method())" {
         },
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8, fn addk(self: @This(), k: u8) u8 { " ++
-                    "return self.x + k; } }; const p: P = .{ .x = 10 }; break :blk p.addk(5); }",
+                \\blk: {
+                \\    const P = struct {
+                \\        x: u8,
+                \\        fn addk(self: @This(), k: u8) u8 {
+                \\            return self.x + k;
+                \\        }
+                \\    };
+                \\    const p: P = .{ .x = 10 };
+                \\    break :blk p.addk(5);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct {
@@ -385,9 +463,20 @@ test "compliance: a struct value method binds the receiver (p.method())" {
         // the iterator pattern does.
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8, fn peek(self: *@This()) u8 { return self.x; } " ++
-                    "fn next(self: *@This()) u8 { return self.peek(); } }; " ++
-                    "var p: P = .{ .x = 7 }; break :blk p.next(); }",
+                \\blk: {
+                \\    const P = struct {
+                \\        x: u8,
+                \\        fn peek(self: *@This()) u8 {
+                \\            return self.x;
+                \\        }
+                \\        fn next(self: *@This()) u8 {
+                \\            return self.peek();
+                \\        }
+                \\    };
+                \\    var p: P = .{ .x = 7 };
+                \\    break :blk p.next();
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct {
@@ -410,10 +499,21 @@ test "compliance: a body resolves a bare sibling declaration in its container" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { a: u8, b: u8, " ++
-                    "fn sum2(x: u8, y: u8) u8 { return x + y; } " ++
-                    "fn total(self: @This()) u8 { return sum2(self.a, self.b); } }; " ++
-                    "const s: S = .{ .a = 20, .b = 22 }; break :blk s.total(); }",
+                \\blk: {
+                \\    const S = struct {
+                \\        a: u8,
+                \\        b: u8,
+                \\        fn sum2(x: u8, y: u8) u8 {
+                \\            return x + y;
+                \\        }
+                \\        fn total(self: @This()) u8 {
+                \\            return sum2(self.a, self.b);
+                \\        }
+                \\    };
+                \\    const s: S = .{ .a = 20, .b = 22 };
+                \\    break :blk s.total();
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct {
@@ -432,8 +532,18 @@ test "compliance: a body resolves a bare sibling declaration in its container" {
         },
         .{
             .src = &.{
-                "blk: { const P = struct { fn a2() u8 { return 7; } " ++
-                    "fn b() u8 { return a2() + 1; } }; break :blk P.b(); }",
+                \\blk: {
+                \\    const P = struct {
+                \\        fn a2() u8 {
+                \\            return 7;
+                \\        }
+                \\        fn b() u8 {
+                \\            return a2() + 1;
+                \\        }
+                \\    };
+                \\    break :blk P.b();
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct {
@@ -454,8 +564,16 @@ test "compliance: a nested container resolves an enclosing container's decl" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { const x: u8 = 9; " ++
-                    "const A = struct { const y: u8 = x; }; }; break :blk S.A.y; }",
+                \\blk: {
+                \\    const S = struct {
+                \\        const x: u8 = 9;
+                \\        const A = struct {
+                \\            const y: u8 = x;
+                \\        };
+                \\    };
+                \\    break :blk S.A.y;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct {
@@ -469,9 +587,18 @@ test "compliance: a nested container resolves an enclosing container's decl" {
         },
         .{
             .src = &.{
-                "blk: { const Outer = struct { const shared: u8 = 42; " ++
-                    "const Inner = struct { fn get() u8 { return shared; } }; }; " ++
-                    "break :blk Outer.Inner.get(); }",
+                \\blk: {
+                \\    const Outer = struct {
+                \\        const shared: u8 = 42;
+                \\        const Inner = struct {
+                \\            fn get() u8 {
+                \\                return shared;
+                \\            }
+                \\        };
+                \\    };
+                \\    break :blk Outer.Inner.get();
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const Outer = struct {
@@ -487,9 +614,18 @@ test "compliance: a nested container resolves an enclosing container's decl" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { const k: u8 = 5; " ++
-                    "fn mk() type { return struct { const v: u8 = k; }; } }; " ++
-                    "break :blk S.mk().v; }",
+                \\blk: {
+                \\    const S = struct {
+                \\        const k: u8 = 5;
+                \\        fn mk() type {
+                \\            return struct {
+                \\                const v: u8 = k;
+                \\            };
+                \\        }
+                \\    };
+                \\    break :blk S.mk().v;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct {
@@ -520,8 +656,17 @@ test "compliance: declaration and field access do not cross" {
         },
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8, fn id(v: u8) u8 { return v; } }; " ++
-                    "const p: P = .{ .x = 1 }; break :blk p.id; }",
+                \\blk: {
+                \\    const P = struct {
+                \\        x: u8,
+                \\        fn id(v: u8) u8 {
+                \\            return v;
+                \\        }
+                \\    };
+                \\    const p: P = .{ .x = 1 };
+                \\    break :blk p.id;
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -532,8 +677,12 @@ test "compliance: struct field defaults and missing-field validation" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const P = struct { a: u8, b: u16 = 99 }; const p: P = .{ .a = 7 }; " ++
-                    "break :blk p.b; }",
+                \\blk: {
+                \\    const P = struct { a: u8, b: u16 = 99 };
+                \\    const p: P = .{ .a = 7 };
+                \\    break :blk p.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct { a: u8, b: u16 = 99 };
@@ -543,8 +692,12 @@ test "compliance: struct field defaults and missing-field validation" {
         },
         .{
             .src = &.{
-                "blk: { const P = struct { a: u8, b: u16 = 99 }; " ++
-                    "const p: P = .{ .a = 7, .b = 5 }; break :blk p.b; }",
+                \\blk: {
+                \\    const P = struct { a: u8, b: u16 = 99 };
+                \\    const p: P = .{ .a = 7, .b = 5 };
+                \\    break :blk p.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct { a: u8, b: u16 = 99 };
@@ -554,8 +707,12 @@ test "compliance: struct field defaults and missing-field validation" {
         },
         .{
             .src = &.{
-                "blk: { const Q = struct { a: u8, b: u16 }; const q: Q = .{ .a = 7 }; " ++
-                    "break :blk q.a; }",
+                \\blk: {
+                \\    const Q = struct { a: u8, b: u16 };
+                \\    const q: Q = .{ .a = 7 };
+                \\    break :blk q.a;
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -566,8 +723,12 @@ test "compliance: explicit-type struct init (T{ ... })" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { a: u8, b: u8 }; const s = S{ .a = 1, .b = 2 }; " ++
-                    "break :blk s.a + s.b; }",
+                \\blk: {
+                \\    const S = struct { a: u8, b: u8 };
+                \\    const s = S{ .a = 1, .b = 2 };
+                \\    break :blk s.a + s.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { a: u8, b: u8 };
@@ -577,8 +738,12 @@ test "compliance: explicit-type struct init (T{ ... })" {
         },
         .{
             .src = &.{
-                "blk: { const D = struct { a: u8, b: u16 = 99 }; const d = D{ .a = 7 }; " ++
-                    "break :blk d.b; }",
+                \\blk: {
+                \\    const D = struct { a: u8, b: u16 = 99 };
+                \\    const d = D{ .a = 7 };
+                \\    break :blk d.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const D = struct { a: u8, b: u16 = 99 };
@@ -588,8 +753,12 @@ test "compliance: explicit-type struct init (T{ ... })" {
         },
         .{
             .src = &.{
-                "blk: { const E = struct { a: u8 = 3, b: u8 = 4 }; const e = E{}; " ++
-                    "break :blk e.a + e.b; }",
+                \\blk: {
+                \\    const E = struct { a: u8 = 3, b: u8 = 4 };
+                \\    const e = E{};
+                \\    break :blk e.a + e.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = struct { a: u8 = 3, b: u8 = 4 };
@@ -608,15 +777,23 @@ test "compliance: explicit-type struct init (T{ ... })" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { a: u8, b: u8 }; const s = S{ .a = 1 }; " ++
-                    "break :blk s.a; }",
+                \\blk: {
+                \\    const S = struct { a: u8, b: u8 };
+                \\    const s = S{ .a = 1 };
+                \\    break :blk s.a;
+                \\}
+                ,
             },
             .reject = true,
         },
         .{
             .src = &.{
-                "blk: { const Q = struct { a: u8 }; const q = Q{ .a = 1, .b = 2 }; " ++
-                    "break :blk q.a; }",
+                \\blk: {
+                \\    const Q = struct { a: u8 };
+                \\    const q = Q{ .a = 1, .b = 2 };
+                \\    break :blk q.a;
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -639,8 +816,13 @@ test "compliance: field pointers (&x.field and chained access)" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8, y: u8 }; var p: P = .{ .x = 7, .y = 8 }; " ++
-                    "const px = &p.x; break :blk px.*; }",
+                \\blk: {
+                \\    const P = struct { x: u8, y: u8 };
+                \\    var p: P = .{ .x = 7, .y = 8 };
+                \\    const px = &p.x;
+                \\    break :blk px.*;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct { x: u8, y: u8 };
@@ -651,8 +833,14 @@ test "compliance: field pointers (&x.field and chained access)" {
         },
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8, y: u8 }; var p: P = .{ .x = 7, .y = 8 }; " ++
-                    "const px = &p.x; px.* = 20; break :blk p.x; }",
+                \\blk: {
+                \\    const P = struct { x: u8, y: u8 };
+                \\    var p: P = .{ .x = 7, .y = 8 };
+                \\    const px = &p.x;
+                \\    px.* = 20;
+                \\    break :blk p.x;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct { x: u8, y: u8 };
@@ -678,8 +866,14 @@ test "compliance: field pointers (&x.field and chained access)" {
         },
         .{
             .src = &.{
-                "const P = struct { x: u8, y: u8, fn sum(self: @This()) u8 { " ++
-                    "return self.x + self.y; } };",
+                \\const P = struct {
+                \\    x: u8,
+                \\    y: u8,
+                \\    fn sum(self: @This()) u8 {
+                \\        return self.x + self.y;
+                \\    }
+                \\};
+                ,
                 "const Line = struct { a: P, b: P };",
                 "const l = Line{ .a = P{ .x = 1, .y = 2 }, .b = P{ .x = 3, .y = 4 } };",
                 "l.a.sum() + l.b.sum()",
@@ -699,8 +893,14 @@ test "compliance: field pointers (&x.field and chained access)" {
         },
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8 }; const p: P = .{ .x = 9 }; const px = &p.x; " ++
-                    "px.* = 1; break :blk p.x; }",
+                \\blk: {
+                \\    const P = struct { x: u8 };
+                \\    const p: P = .{ .x = 9 };
+                \\    const px = &p.x;
+                \\    px.* = 1;
+                \\    break :blk p.x;
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -711,8 +911,17 @@ test "compliance: a member body takes the address of a sibling declaration" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { const k: u8 = 7; fn go() u8 { const p = &k; " ++
-                    "return p.*; } }; break :blk S.go(); }",
+                \\blk: {
+                \\    const S = struct {
+                \\        const k: u8 = 7;
+                \\        fn go() u8 {
+                \\            const p = &k;
+                \\            return p.*;
+                \\        }
+                \\    };
+                \\    break :blk S.go();
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct {
@@ -732,8 +941,13 @@ test "compliance: nested struct types capture an enclosing local (closure_get)" 
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8 }; const W = struct { p: P }; " ++
-                    "const w = W{ .p = P{ .x = 42 } }; break :blk w.p.x; }",
+                \\blk: {
+                \\    const P = struct { x: u8 };
+                \\    const W = struct { p: P };
+                \\    const w = W{ .p = P{ .x = 42 } };
+                \\    break :blk w.p.x;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct { x: u8 };
@@ -744,8 +958,13 @@ test "compliance: nested struct types capture an enclosing local (closure_get)" 
         },
         .{
             .src = &.{
-                "blk: { const T = u16; const Box = struct { v: T }; const b = Box{ .v = 500 }; " ++
-                    "break :blk b.v; }",
+                \\blk: {
+                \\    const T = u16;
+                \\    const Box = struct { v: T };
+                \\    const b = Box{ .v = 500 };
+                \\    break :blk b.v;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const T = u16;
@@ -756,9 +975,14 @@ test "compliance: nested struct types capture an enclosing local (closure_get)" 
         },
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8 }; const N = struct { inner: P }; " ++
-                    "const M = struct { mid: N }; " ++
-                    "const m = M{ .mid = N{ .inner = P{ .x = 7 } } }; break :blk m.mid.inner.x; }",
+                \\blk: {
+                \\    const P = struct { x: u8 };
+                \\    const N = struct { inner: P };
+                \\    const M = struct { mid: N };
+                \\    const m = M{ .mid = N{ .inner = P{ .x = 7 } } };
+                \\    break :blk m.mid.inner.x;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct { x: u8 };
@@ -770,10 +994,19 @@ test "compliance: nested struct types capture an enclosing local (closure_get)" 
         },
         .{
             .src = &.{
-                "blk: { const P = struct { x: u8, y: u8, fn sum(self: @This()) u8 { " ++
-                    "return self.x + self.y; } }; const Line = struct { a: P, b: P }; " ++
-                    "const l = Line{ .a = P{ .x = 1, .y = 2 }, .b = P{ .x = 3, .y = 4 } }; " ++
-                    "break :blk l.a.sum() + l.b.sum(); }",
+                \\blk: {
+                \\    const P = struct {
+                \\        x: u8,
+                \\        y: u8,
+                \\        fn sum(self: @This()) u8 {
+                \\            return self.x + self.y;
+                \\        }
+                \\    };
+                \\    const Line = struct { a: P, b: P };
+                \\    const l = Line{ .a = P{ .x = 1, .y = 2 }, .b = P{ .x = 3, .y = 4 } };
+                \\    break :blk l.a.sum() + l.b.sum();
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const P = struct {
@@ -865,11 +1098,23 @@ test "compliance: methods compose -- call each other and take struct args" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const V = struct { n: u8, " ++
-                    "fn base(self: @This()) u8 { return self.n; } " ++
-                    "fn p1(self: @This()) u8 { return self.base() + 1; } " ++
-                    "fn p2(self: @This()) u8 { return self.p1() + 1; } }; " ++
-                    "const v: V = .{ .n = 40 }; break :blk v.p2(); }",
+                \\blk: {
+                \\    const V = struct {
+                \\        n: u8,
+                \\        fn base(self: @This()) u8 {
+                \\            return self.n;
+                \\        }
+                \\        fn p1(self: @This()) u8 {
+                \\            return self.base() + 1;
+                \\        }
+                \\        fn p2(self: @This()) u8 {
+                \\            return self.p1() + 1;
+                \\        }
+                \\    };
+                \\    const v: V = .{ .n = 40 };
+                \\    break :blk v.p2();
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const V = struct {
@@ -890,11 +1135,19 @@ test "compliance: methods compose -- call each other and take struct args" {
         },
         .{
             .src = &.{
-                "blk: { const Vec = struct { x: u8, y: u8, " ++
-                    "fn dot(self: @This(), o: @This()) u8 { " ++
-                    "return self.x * o.x + self.y * o.y; } }; " ++
-                    "const p: Vec = .{ .x = 2, .y = 3 }; const q: Vec = .{ .x = 4, .y = 5 }; " ++
-                    "break :blk p.dot(q); }",
+                \\blk: {
+                \\    const Vec = struct {
+                \\        x: u8,
+                \\        y: u8,
+                \\        fn dot(self: @This(), o: @This()) u8 {
+                \\            return self.x * o.x + self.y * o.y;
+                \\        }
+                \\    };
+                \\    const p: Vec = .{ .x = 2, .y = 3 };
+                \\    const q: Vec = .{ .x = 4, .y = 5 };
+                \\    break :blk p.dot(q);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const Vec = struct {

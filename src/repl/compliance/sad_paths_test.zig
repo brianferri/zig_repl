@@ -87,8 +87,11 @@ test "sad paths: enums are rejected" {
         .{ .src = &.{"blk: { break :blk @intFromEnum(@as(u8, 1)); }"}, .reject = true },
         .{
             .src = &.{
-                "blk: { const E = enum(u8) { a = 0, b = 1 }; " ++
-                    "break :blk @intFromEnum(@as(E, @enumFromInt(200))); }",
+                \\blk: {
+                \\    const E = enum(u8) { a = 0, b = 1 };
+                \\    break :blk @intFromEnum(@as(E, @enumFromInt(200)));
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -126,8 +129,15 @@ test "sad paths: generics and @TypeOf are rejected" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { fn f(comptime T: type) T { return true; } }; " ++
-                    "break :blk S.f(u8); }",
+                \\blk: {
+                \\    const S = struct {
+                \\        fn f(comptime T: type) T {
+                \\            return true;
+                \\        }
+                \\    };
+                \\    break :blk S.f(u8);
+                \\}
+                ,
             },
             .reject = true,
         },

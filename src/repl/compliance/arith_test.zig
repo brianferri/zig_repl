@@ -147,8 +147,9 @@ test "compliance: vector arithmetic is lane-wise" {
         },
         .{
             .src = &.{
-                "@as(@Vector(4, u8), .{ 12, 10, 255, 15 }) & " ++
-                    "@as(@Vector(4, u8), .{ 10, 6, 15, 255 })",
+                \\@as(@Vector(4, u8), .{ 12, 10, 255, 15 }) &
+                \\    @as(@Vector(4, u8), .{ 10, 6, 15, 255 })
+                ,
             },
             .want = compliance.want(
                 @as(@Vector(4, u8), .{ 12, 10, 255, 15 }) &
@@ -243,8 +244,12 @@ test "compliance: variadic @min/@max fold three or more operands" {
         },
         .{
             .src = &.{
-                "@min(@as(@Vector(2, i32), .{ 1, 5 }), @as(@Vector(2, i32), .{ 4, 2 }), " ++
-                    "@as(@Vector(2, i32), .{ 3, 9 }))",
+                \\@min(
+                \\    @as(@Vector(2, i32), .{ 1, 5 }),
+                \\    @as(@Vector(2, i32), .{ 4, 2 }),
+                \\    @as(@Vector(2, i32), .{ 3, 9 }),
+                \\)
+                ,
             },
             .want = compliance.want(
                 @min(

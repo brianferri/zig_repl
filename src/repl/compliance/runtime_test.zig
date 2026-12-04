@@ -116,8 +116,12 @@ test "compliance: runtime vectors build, store and reduce element by element" {
         .{
             .src = &.{
                 "var n: u32 = 100;",
-                "blk: { var w: @Vector(4, u32) = .{ 1, 2, 3, n }; w += @splat(1); " ++
-                    "break :blk @reduce(.Add, w); }",
+                \\blk: {
+                \\    var w: @Vector(4, u32) = .{ 1, 2, 3, n };
+                \\    w += @splat(1);
+                \\    break :blk @reduce(.Add, w);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var w: @Vector(4, u32) = .{ 1, 2, 3, n };
@@ -139,8 +143,12 @@ test "compliance: runtime vectors build, store and reduce element by element" {
         .{
             .src = &.{
                 "var n: u32 = 100;",
-                "blk: { var b: @Vector(3, bool) = .{ true, n > 50, false }; b[2] = n > 1; " ++
-                    "break :blk b; }",
+                \\blk: {
+                \\    var b: @Vector(3, bool) = .{ true, n > 50, false };
+                \\    b[2] = n > 1;
+                \\    break :blk b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var b: @Vector(3, bool) = .{ true, n > 50, false };
@@ -162,8 +170,12 @@ test "compliance: runtime vectors build, store and reduce element by element" {
         .{
             .src = &.{
                 "var n: u32 = 100;",
-                "blk: { const v: @Vector(4, u32) = .{ n, 2, 3, 4 }; " ++
-                    "const w: @Vector(4, u32) = @splat(7); break :blk @select(u32, v > w, v, w); }",
+                \\blk: {
+                \\    const v: @Vector(4, u32) = .{ n, 2, 3, 4 };
+                \\    const w: @Vector(4, u32) = @splat(7);
+                \\    break :blk @select(u32, v > w, v, w);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const v: @Vector(4, u32) = .{ n, 2, 3, 4 };
@@ -174,8 +186,11 @@ test "compliance: runtime vectors build, store and reduce element by element" {
         .{
             .src = &.{
                 "var n: u32 = 100;",
-                "blk: { const v: @Vector(4, u32) = .{ n, 2, 3, 4 }; " ++
-                    "break :blk @shuffle(u32, v, undefined, @Vector(4, i32){ 3, 2, 1, 0 }); }",
+                \\blk: {
+                \\    const v: @Vector(4, u32) = .{ n, 2, 3, 4 };
+                \\    break :blk @shuffle(u32, v, undefined, @Vector(4, i32){ 3, 2, 1, 0 });
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const v: @Vector(4, u32) = .{ n, 2, 3, 4 };
@@ -244,12 +259,15 @@ test "compliance: runtime memory holds globals, locals, bit fields and pointers 
             .src = &.{
                 "const std = @import(\"std\");",
                 "var n: u32 = 100;",
-                "blk: { var buf: [4096]u8 = undefined; " ++
-                    "var fba = std.heap.FixedBufferAllocator.init(&buf); " ++
-                    "var list: std.ArrayList(u32) = .empty; " ++
-                    "list.append(fba.allocator(), n) catch unreachable; " ++
-                    "list.append(fba.allocator(), 7) catch unreachable; " ++
-                    "break :blk list.items[0] + list.items[1]; }",
+                \\blk: {
+                \\    var buf: [4096]u8 = undefined;
+                \\    var fba = std.heap.FixedBufferAllocator.init(&buf);
+                \\    var list: std.ArrayList(u32) = .empty;
+                \\    list.append(fba.allocator(), n) catch unreachable;
+                \\    list.append(fba.allocator(), 7) catch unreachable;
+                \\    break :blk list.items[0] + list.items[1];
+                \\}
+                ,
             },
             .rendered = "107",
         },
@@ -257,10 +275,14 @@ test "compliance: runtime memory holds globals, locals, bit fields and pointers 
             .src = &.{
                 "const std = @import(\"std\");",
                 "var n: u32 = 100;",
-                "blk: { var buf: [8192]u8 = undefined; " ++
-                    "var fba = std.heap.FixedBufferAllocator.init(&buf); " ++
-                    "var map = std.AutoHashMap(u32, u32).init(fba.allocator()); " ++
-                    "map.put(n, 1) catch unreachable; break :blk map.get(n).?; }",
+                \\blk: {
+                \\    var buf: [8192]u8 = undefined;
+                \\    var fba = std.heap.FixedBufferAllocator.init(&buf);
+                \\    var map = std.AutoHashMap(u32, u32).init(fba.allocator());
+                \\    map.put(n, 1) catch unreachable;
+                \\    break :blk map.get(n).?;
+                \\}
+                ,
             },
             .rendered = "1",
         },
@@ -274,17 +296,31 @@ test "compliance: runtime control flow, errors, names and atomics" {
             .src = &.{
                 "const E = error{ Bad, Worse };",
                 "var n: u32 = 100;",
-                "blk: { const r: E!u32 = if (n > 50) E.Bad else n; " ++
-                    "break :blk if (r) |v| v else |err| switch (err) { " ++
-                    "E.Bad => @as(u32, 1), E.Worse => 2 }; }",
+                \\blk: {
+                \\    const r: E!u32 = if (n > 50) E.Bad else n;
+                \\    break :blk if (r) |v| v else |err| switch (err) {
+                \\        E.Bad => @as(u32, 1),
+                \\        E.Worse => 2,
+                \\    };
+                \\}
+                ,
             },
             .want = compliance.want(@as(u32, 1)),
         },
         .{
             .src = &.{
-                "fn count(start: u32) u32 { var steps: u32 = 0; " ++
-                    "sw: switch (start) { 0 => {}, else => |v| { steps += 1; " ++
-                    "continue :sw v / 2; } } return steps; }",
+                \\fn count(start: u32) u32 {
+                \\    var steps: u32 = 0;
+                \\    sw: switch (start) {
+                \\        0 => {},
+                \\        else => |v| {
+                \\            steps += 1;
+                \\            continue :sw v / 2;
+                \\        },
+                \\    }
+                \\    return steps;
+                \\}
+                ,
                 "var n: u32 = 100;",
                 "count(n)",
             },
@@ -302,10 +338,13 @@ test "compliance: runtime control flow, errors, names and atomics" {
         },
         .{
             .src = &.{
-                "fn atomics(a: u32) u32 { var v: u32 = a; " ++
-                    "_ = @atomicRmw(u32, &v, .Add, 5, .seq_cst); " ++
-                    "_ = @cmpxchgStrong(u32, &v, a + 5, 1, .seq_cst, .seq_cst); " ++
-                    "return @atomicLoad(u32, &v, .seq_cst); }",
+                \\fn atomics(a: u32) u32 {
+                \\    var v: u32 = a;
+                \\    _ = @atomicRmw(u32, &v, .Add, 5, .seq_cst);
+                \\    _ = @cmpxchgStrong(u32, &v, a + 5, 1, .seq_cst, .seq_cst);
+                \\    return @atomicLoad(u32, &v, .seq_cst);
+                \\}
+                ,
                 "var n: u32 = 100;",
                 "atomics(n)",
             },
@@ -385,8 +424,13 @@ test "compliance: unmapping a page allocation twice stops the run" {
         &.{
             "const std = @import(\"std\");",
             "var n: u32 = 4;",
-            "blk: { const s = std.heap.page_allocator.alloc(u8, n) catch unreachable; " ++
-                "std.heap.page_allocator.free(s); std.heap.page_allocator.free(s); break :blk n; }",
+            \\blk: {
+            \\    const s = std.heap.page_allocator.alloc(u8, n) catch unreachable;
+            \\    std.heap.page_allocator.free(s);
+            \\    std.heap.page_allocator.free(s);
+            \\    break :blk n;
+            \\}
+            ,
         },
         "IllegalBehavior",
     );

@@ -14,8 +14,13 @@ test "compliance: an error value widens into a superset error type" {
         },
         .{
             .src = &.{
-                "blk: { const S = error{ A, B }; const e: S = error.A; const w: anyerror = e; " ++
-                    "break :blk w; }",
+                \\blk: {
+                \\    const S = error{ A, B };
+                \\    const e: S = error.A;
+                \\    const w: anyerror = e;
+                \\    break :blk w;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = error{ A, B };
@@ -31,8 +36,12 @@ test "compliance: `||` merges error sets" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const E = error{A} || error{B}; const e: E = error.B; " ++
-                    "break :blk @errorName(e)[0]; }",
+                \\blk: {
+                \\    const E = error{A} || error{B};
+                \\    const e: E = error.B;
+                \\    break :blk @errorName(e)[0];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = error{A} || error{B};
@@ -42,8 +51,12 @@ test "compliance: `||` merges error sets" {
         },
         .{
             .src = &.{
-                "blk: { const E = error{A} || error{ A, C }; const e: E = error.C; " ++
-                    "break :blk @errorName(e)[0]; }",
+                \\blk: {
+                \\    const E = error{A} || error{ A, C };
+                \\    const e: E = error.C;
+                \\    break :blk @errorName(e)[0];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = error{A} || error{ A, C };
@@ -302,8 +315,11 @@ test "compliance: member access on an error set type yields the error value" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const E = error{ A, B }; " ++
-                    "break :blk @intFromError(E.B) == @intFromError(error.B); }",
+                \\blk: {
+                \\    const E = error{ A, B };
+                \\    break :blk @intFromError(E.B) == @intFromError(error.B);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = error{ A, B };
@@ -336,9 +352,14 @@ test "compliance: catch with an error switch yields the payload on success" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const x: anyerror!u8 = 5; " ++
-                    "const n = x catch |err| switch (err) { else => @as(u8, 0) }; " ++
-                    "break :blk n + 1; }",
+                \\blk: {
+                \\    const x: anyerror!u8 = 5;
+                \\    const n = x catch |err| switch (err) {
+                \\        else => @as(u8, 0),
+                \\    };
+                \\    break :blk n + 1;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const x: anyerror!u8 = 5;
@@ -350,9 +371,18 @@ test "compliance: catch with an error switch yields the payload on success" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { fn f(v: anyerror!u32) u32 { " ++
-                    "const m = v catch |e| switch (e) { else => return 99 }; return m + 1; } }; " ++
-                    "break :blk S.f(41); }",
+                \\blk: {
+                \\    const S = struct {
+                \\        fn f(v: anyerror!u32) u32 {
+                \\            const m = v catch |e| switch (e) {
+                \\                else => return 99,
+                \\            };
+                \\            return m + 1;
+                \\        }
+                \\    };
+                \\    break :blk S.f(41);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct {
@@ -368,9 +398,18 @@ test "compliance: catch with an error switch yields the payload on success" {
         },
         .{
             .src = &.{
-                "blk: { const E = struct { fn f(v: anyerror!u8) u8 { " ++
-                    "return v catch |e| switch (e) { error.Boom => 7, else => 0 }; } }; " ++
-                    "break :blk E.f(error.Boom); }",
+                \\blk: {
+                \\    const E = struct {
+                \\        fn f(v: anyerror!u8) u8 {
+                \\            return v catch |e| switch (e) {
+                \\                error.Boom => 7,
+                \\                else => 0,
+                \\            };
+                \\        }
+                \\    };
+                \\    break :blk E.f(error.Boom);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = struct {

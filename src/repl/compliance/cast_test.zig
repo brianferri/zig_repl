@@ -39,8 +39,11 @@ test "compliance: overflow-arithmetic builtins return .{ wrapped, overflow }" {
         },
         .{
             .src = &.{
-                "@addWithOverflow(@as(@Vector(2, u8), .{ 200, 5 }), " ++
-                    "@as(@Vector(2, u8), .{ 100, 3 }))[0]",
+                \\@addWithOverflow(
+                \\    @as(@Vector(2, u8), .{ 200, 5 }),
+                \\    @as(@Vector(2, u8), .{ 100, 3 }),
+                \\)[0]
+                ,
             },
             .want = compliance.want(
                 @addWithOverflow(
@@ -243,9 +246,16 @@ test "compliance: @ptrCast and @alignCast peel a wrapping error-union result typ
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { var x: u8 = 5; " ++
-                    "const S = struct { fn f(p: *u8) error{X}!*u8 { return @ptrCast(p); } }; " ++
-                    "break :blk (S.f(&x) catch unreachable).*; }",
+                \\blk: {
+                \\    var x: u8 = 5;
+                \\    const S = struct {
+                \\        fn f(p: *u8) error{X}!*u8 {
+                \\            return @ptrCast(p);
+                \\        }
+                \\    };
+                \\    break :blk (S.f(&x) catch unreachable).*;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var x: u8 = 5;
@@ -259,10 +269,17 @@ test "compliance: @ptrCast and @alignCast peel a wrapping error-union result typ
         },
         .{
             .src = &.{
-                "blk: { var buf = [_]u8{ 1, 2, 3, 4 }; " ++
-                    "const S = struct { fn f(p: *[4]u8) error{X}![*]align(1) u8 { " ++
-                    "return @ptrCast(p); } }; const q = S.f(&buf) catch unreachable; " ++
-                    "break :blk q[2]; }",
+                \\blk: {
+                \\    var buf = [_]u8{ 1, 2, 3, 4 };
+                \\    const S = struct {
+                \\        fn f(p: *[4]u8) error{X}![*]align(1) u8 {
+                \\            return @ptrCast(p);
+                \\        }
+                \\    };
+                \\    const q = S.f(&buf) catch unreachable;
+                \\    break :blk q[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var buf = [_]u8{ 1, 2, 3, 4 };
@@ -277,8 +294,13 @@ test "compliance: @ptrCast and @alignCast peel a wrapping error-union result typ
         },
         .{
             .src = &.{
-                "blk: { var y: u8 = 5; const p: *u8 = &y; const q: error{X}!?*u8 = @ptrCast(p); " ++
-                    "break :blk (q catch unreachable).?.*; }",
+                \\blk: {
+                \\    var y: u8 = 5;
+                \\    const p: *u8 = &y;
+                \\    const q: error{X}!?*u8 = @ptrCast(p);
+                \\    break :blk (q catch unreachable).?.*;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var y: u8 = 5;

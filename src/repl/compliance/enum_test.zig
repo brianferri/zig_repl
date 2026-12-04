@@ -31,8 +31,11 @@ test "compliance: enum declarations, tag access, and @intFromEnum" {
         },
         .{
             .src = &.{
-                "blk: { const Dir = enum { north, east, south, west }; " ++
-                    "break :blk @intFromEnum(Dir.west); }",
+                \\blk: {
+                \\    const Dir = enum { north, east, south, west };
+                \\    break :blk @intFromEnum(Dir.west);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const Dir = enum { north, east, south, west };
@@ -62,8 +65,15 @@ test "compliance: enum member declarations (E.decl)" {
         },
         .{
             .src = &.{
-                "@sizeOf(blk: { const E = enum(u8) { a, b, const Inner = struct { x: u16 }; }; " ++
-                    "break :blk E.Inner; })",
+                \\@sizeOf(blk: {
+                \\    const E = enum(u8) {
+                \\        a,
+                \\        b,
+                \\        const Inner = struct { x: u16 };
+                \\    };
+                \\    break :blk E.Inner;
+                \\})
+                ,
             },
             .want = compliance.want(@sizeOf(blk: {
                 const E = enum(u8) {
@@ -85,8 +95,12 @@ test "compliance: @enumFromInt and result-typed enum literals" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const E = enum { a, b, c }; const e: E = @enumFromInt(1); " ++
-                    "break :blk @intFromEnum(e); }",
+                \\blk: {
+                \\    const E = enum { a, b, c };
+                \\    const e: E = @enumFromInt(1);
+                \\    break :blk @intFromEnum(e);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum { a, b, c };
@@ -116,8 +130,12 @@ test "compliance: @enumFromInt and result-typed enum literals" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum { a, b, c }; const e: E = @enumFromInt(9); " ++
-                    "break :blk @intFromEnum(e); }",
+                \\blk: {
+                \\    const E = enum { a, b, c };
+                \\    const e: E = @enumFromInt(9);
+                \\    break :blk @intFromEnum(e);
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -201,8 +219,12 @@ test "compliance: explicit enum tag types and values" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum(u8) { a = 5, b = 10 }; const e: E = @enumFromInt(10); " ++
-                    "break :blk @intFromEnum(e); }",
+                \\blk: {
+                \\    const E = enum(u8) { a = 5, b = 10 };
+                \\    const e: E = @enumFromInt(10);
+                \\    break :blk @intFromEnum(e);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum(u8) { a = 5, b = 10 };
@@ -212,8 +234,12 @@ test "compliance: explicit enum tag types and values" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum(u8) { a = 5, b = 10 }; const e: E = @enumFromInt(7); " ++
-                    "break :blk @intFromEnum(e); }",
+                \\blk: {
+                \\    const E = enum(u8) { a = 5, b = 10 };
+                \\    const e: E = @enumFromInt(7);
+                \\    break :blk @intFromEnum(e);
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -225,9 +251,15 @@ test "compliance: explicit enum tag types and values" {
         // its natural (unsigned) storage.
         .{
             .src = &.{
-                "blk: { const E = enum(usize) { " ++
-                    "nothing = 0, unlimited = @import(\"std\").math.maxInt(usize), _ }; " ++
-                    "break :blk @intFromEnum(E.unlimited); }",
+                \\blk: {
+                \\    const E = enum(usize) {
+                \\        nothing = 0,
+                \\        unlimited = @import("std").math.maxInt(usize),
+                \\        _,
+                \\    };
+                \\    break :blk @intFromEnum(E.unlimited);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum(usize) { nothing = 0, unlimited = std.math.maxInt(usize), _ };
@@ -287,8 +319,12 @@ test "compliance: @tagName of an enum value" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum { north, east, south }; " ++
-                    "const c: u8 = @tagName(E.south)[0]; break :blk c; }",
+                \\blk: {
+                \\    const E = enum { north, east, south };
+                \\    const c: u8 = @tagName(E.south)[0];
+                \\    break :blk c;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum { north, east, south };
@@ -298,8 +334,12 @@ test "compliance: @tagName of an enum value" {
         },
         .{
             .src = &.{
-                "blk: { const V = enum(u8) { lo = 5, hi = 10 }; " ++
-                    "const c: u8 = @tagName(V.hi)[0]; break :blk c; }",
+                \\blk: {
+                \\    const V = enum(u8) { lo = 5, hi = 10 };
+                \\    const c: u8 = @tagName(V.hi)[0];
+                \\    break :blk c;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const V = enum(u8) { lo = 5, hi = 10 };
@@ -334,8 +374,16 @@ test "compliance: enum equality and switch" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum { a, b, c }; const e = E.c; " ++
-                    "break :blk switch (e) { .a => 10, .b => 20, .c => 30 }; }",
+                \\blk: {
+                \\    const E = enum { a, b, c };
+                \\    const e = E.c;
+                \\    break :blk switch (e) {
+                \\        .a => 10,
+                \\        .b => 20,
+                \\        .c => 30,
+                \\    };
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum { a, b, c };
@@ -349,8 +397,15 @@ test "compliance: enum equality and switch" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum { a, b, c }; const e = E.a; " ++
-                    "break :blk switch (e) { .a, .b => 1, .c => 2 }; }",
+                \\blk: {
+                \\    const E = enum { a, b, c };
+                \\    const e = E.a;
+                \\    break :blk switch (e) {
+                \\        .a, .b => 1,
+                \\        .c => 2,
+                \\    };
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum { a, b, c };
@@ -363,8 +418,15 @@ test "compliance: enum equality and switch" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum { a, b, c }; const e = E.c; " ++
-                    "break :blk switch (e) { .a => 100, else => 200 }; }",
+                \\blk: {
+                \\    const E = enum { a, b, c };
+                \\    const e = E.c;
+                \\    break :blk switch (e) {
+                \\        .a => 100,
+                \\        else => 200,
+                \\    };
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum { a, b, c };
@@ -377,8 +439,14 @@ test "compliance: enum equality and switch" {
         },
         .{
             .src = &.{
-                "blk: { const V = enum(u8) { lo = 5, hi = 10 }; " ++
-                    "break :blk switch (V.hi) { .lo => 100, .hi => 200 }; }",
+                \\blk: {
+                \\    const V = enum(u8) { lo = 5, hi = 10 };
+                \\    break :blk switch (V.hi) {
+                \\        .lo => 100,
+                \\        .hi => 200,
+                \\    };
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const V = enum(u8) { lo = 5, hi = 10 };
@@ -390,8 +458,16 @@ test "compliance: enum equality and switch" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum { a, b, c }; const e = E.c; " ++
-                    "break :blk switch (e) { .a => 1, .z => 2, else => 3 }; }",
+                \\blk: {
+                \\    const E = enum { a, b, c };
+                \\    const e = E.c;
+                \\    break :blk switch (e) {
+                \\        .a => 1,
+                \\        .z => 2,
+                \\        else => 3,
+                \\    };
+                \\}
+                ,
             },
             .reject = true,
         },

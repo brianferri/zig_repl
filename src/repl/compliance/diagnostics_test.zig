@@ -109,8 +109,14 @@ test "compliance: comptime evaluation takes the compiler's branch quota and @set
     const loop = "comptime blk: { var i: u32 = 0; while (i < 2000) : (i += 1) {} break :blk i; }";
     try compliance.expectDiagnostic(a, &.{loop}, "evaluation exceeded 1000 backwards branches");
 
-    const raised = "comptime blk: { @setEvalBranchQuota(5000); var i: u32 = 0; " ++
-        "while (i < 2000) : (i += 1) {} break :blk i; }";
+    const raised =
+        \\comptime blk: {
+        \\    @setEvalBranchQuota(5000);
+        \\    var i: u32 = 0;
+        \\    while (i < 2000) : (i += 1) {}
+        \\    break :blk i;
+        \\}
+    ;
     try compliance.check(a, &.{.{ .src = &.{raised}, .want = compliance.want(@as(u32, 2000)) }});
 }
 

@@ -8,8 +8,13 @@ test "compliance: @memcpy copies a slice range" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { var dst = [_]u8{ 0, 0, 0 }; const src = [_]u8{ 7, 8, 9 }; " ++
-                    "@memcpy(dst[0..3], src[0..3]); break :blk dst[0] + dst[2]; }",
+                \\blk: {
+                \\    var dst = [_]u8{ 0, 0, 0 };
+                \\    const src = [_]u8{ 7, 8, 9 };
+                \\    @memcpy(dst[0..3], src[0..3]);
+                \\    break :blk dst[0] + dst[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var dst = [_]u8{ 0, 0, 0 };
@@ -20,9 +25,13 @@ test "compliance: @memcpy copies a slice range" {
         },
         .{
             .src = &.{
-                "blk: { var dst = [_]u8{ 1, 2, 3, 4 }; const src = [_]u8{ 8, 9 }; " ++
-                    "@memcpy(dst[1..3], src[0..2]); " ++
-                    "break :blk dst[0] + dst[1] + dst[2] + dst[3]; }",
+                \\blk: {
+                \\    var dst = [_]u8{ 1, 2, 3, 4 };
+                \\    const src = [_]u8{ 8, 9 };
+                \\    @memcpy(dst[1..3], src[0..2]);
+                \\    break :blk dst[0] + dst[1] + dst[2] + dst[3];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var dst = [_]u8{ 1, 2, 3, 4 };
@@ -33,8 +42,13 @@ test "compliance: @memcpy copies a slice range" {
         },
         .{
             .src = &.{
-                "blk: { var dst = [_]u8{ 0, 0, 0 }; const src = [_]u8{ 4, 5, 6 }; " ++
-                    "@memcpy(&dst, &src); break :blk dst[0] + dst[2]; }",
+                \\blk: {
+                \\    var dst = [_]u8{ 0, 0, 0 };
+                \\    const src = [_]u8{ 4, 5, 6 };
+                \\    @memcpy(&dst, &src);
+                \\    break :blk dst[0] + dst[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var dst = [_]u8{ 0, 0, 0 };
@@ -45,8 +59,13 @@ test "compliance: @memcpy copies a slice range" {
         },
         .{
             .src = &.{
-                "blk: { var dst = [_]u8{ 0, 0, 0 }; const src = [_]u8{ 7, 8, 9 }; " ++
-                    "@memcpy(&dst, src[0..3]); break :blk dst[0] + dst[2]; }",
+                \\blk: {
+                \\    var dst = [_]u8{ 0, 0, 0 };
+                \\    const src = [_]u8{ 7, 8, 9 };
+                \\    @memcpy(&dst, src[0..3]);
+                \\    break :blk dst[0] + dst[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var dst = [_]u8{ 0, 0, 0 };
@@ -57,8 +76,13 @@ test "compliance: @memcpy copies a slice range" {
         },
         .{
             .src = &.{
-                "blk: { var dst = [_]u8{ 0, 0, 0, 0 }; const src = [_]u8{ 1, 2 }; " ++
-                    "@memcpy(dst[1..3], &src); break :blk dst[1] + dst[2]; }",
+                \\blk: {
+                \\    var dst = [_]u8{ 0, 0, 0, 0 };
+                \\    const src = [_]u8{ 1, 2 };
+                \\    @memcpy(dst[1..3], &src);
+                \\    break :blk dst[1] + dst[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var dst = [_]u8{ 0, 0, 0, 0 };
@@ -69,43 +93,71 @@ test "compliance: @memcpy copies a slice range" {
         },
         .{
             .src = &.{
-                "blk: { var dst = [_]u8{ 0, 0, 0, 0 }; const src = [_]u8{ 7, 8, 9 }; " ++
-                    "@memcpy(dst[1..3], src[0..3]); break :blk dst[1]; }",
+                \\blk: {
+                \\    var dst = [_]u8{ 0, 0, 0, 0 };
+                \\    const src = [_]u8{ 7, 8, 9 };
+                \\    @memcpy(dst[1..3], src[0..3]);
+                \\    break :blk dst[1];
+                \\}
+                ,
             },
             .reject = true,
         },
         .{
             .src = &.{
-                "blk: { const dst = [_]u8{ 0, 0, 0 }; const src = [_]u8{ 7, 8, 9 }; " ++
-                    "@memcpy(dst[0..3], src[0..3]); break :blk dst[1]; }",
+                \\blk: {
+                \\    const dst = [_]u8{ 0, 0, 0 };
+                \\    const src = [_]u8{ 7, 8, 9 };
+                \\    @memcpy(dst[0..3], src[0..3]);
+                \\    break :blk dst[1];
+                \\}
+                ,
             },
             .reject = true,
         },
         .{
             .src = &.{
-                "blk: { var dst = [_]u8{ 0, 0 }; const src = [_]u16{ 1, 2 }; " ++
-                    "@memcpy(dst[0..2], src[0..2]); break :blk dst[0]; }",
+                \\blk: {
+                \\    var dst = [_]u8{ 0, 0 };
+                \\    const src = [_]u16{ 1, 2 };
+                \\    @memcpy(dst[0..2], src[0..2]);
+                \\    break :blk dst[0];
+                \\}
+                ,
             },
             .reject = true,
         },
         .{
             .src = &.{
-                "blk: { var arr = [_]u8{ 1, 2, 3, 4 }; @memcpy(arr[0..3], arr[1..4]); " ++
-                    "break :blk arr[0]; }",
+                \\blk: {
+                \\    var arr = [_]u8{ 1, 2, 3, 4 };
+                \\    @memcpy(arr[0..3], arr[1..4]);
+                \\    break :blk arr[0];
+                \\}
+                ,
             },
             .reject = true,
         },
         .{
             .src = &.{
-                "blk: { var arr = [_]u8{ 1, 2, 3, 4 }; @memcpy(arr[1..4], arr[0..3]); " ++
-                    "break :blk arr[1]; }",
+                \\blk: {
+                \\    var arr = [_]u8{ 1, 2, 3, 4 };
+                \\    @memcpy(arr[1..4], arr[0..3]);
+                \\    break :blk arr[1];
+                \\}
+                ,
             },
             .reject = true,
         },
         .{
             .src = &.{
-                "blk: { var dst = [_]u8{ 0, 0, 0 }; const src = [_]u8{ 1, 2 }; " ++
-                    "@memcpy(&dst, &src); break :blk dst[0]; }",
+                \\blk: {
+                \\    var dst = [_]u8{ 0, 0, 0 };
+                \\    const src = [_]u8{ 1, 2 };
+                \\    @memcpy(&dst, &src);
+                \\    break :blk dst[0];
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -113,8 +165,13 @@ test "compliance: @memcpy copies a slice range" {
     try compliance.expectDiagnostic(
         a,
         &.{
-            "blk: { var dst = [_]u8{ 0, 0 }; const src = [_]u16{ 1, 2 }; " ++
-                "@memcpy(dst[0..2], src[0..2]); break :blk dst[0]; }",
+            \\blk: {
+            \\    var dst = [_]u8{ 0, 0 };
+            \\    const src = [_]u16{ 1, 2 };
+            \\    @memcpy(dst[0..2], src[0..2]);
+            \\    break :blk dst[0];
+            \\}
+            ,
         },
         "cannot represent all possible",
     );
@@ -124,8 +181,13 @@ test "compliance: @memmove copies, and permits overlap" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { var dst = [_]u8{ 0, 0, 0 }; const src = [_]u8{ 7, 8, 9 }; " ++
-                    "@memmove(&dst, &src); break :blk dst[0] + dst[2]; }",
+                \\blk: {
+                \\    var dst = [_]u8{ 0, 0, 0 };
+                \\    const src = [_]u8{ 7, 8, 9 };
+                \\    @memmove(&dst, &src);
+                \\    break :blk dst[0] + dst[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var dst = [_]u8{ 0, 0, 0 };
@@ -136,8 +198,12 @@ test "compliance: @memmove copies, and permits overlap" {
         },
         .{
             .src = &.{
-                "blk: { var arr = [_]u8{ 1, 2, 3, 4 }; @memmove(arr[0..3], arr[1..4]); " ++
-                    "break :blk arr[0] + arr[1] + arr[2]; }",
+                \\blk: {
+                \\    var arr = [_]u8{ 1, 2, 3, 4 };
+                \\    @memmove(arr[0..3], arr[1..4]);
+                \\    break :blk arr[0] + arr[1] + arr[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var arr = [_]u8{ 1, 2, 3, 4 };
@@ -147,8 +213,12 @@ test "compliance: @memmove copies, and permits overlap" {
         },
         .{
             .src = &.{
-                "blk: { var arr = [_]u8{ 1, 2, 3, 4 }; @memmove(arr[1..4], arr[0..3]); " ++
-                    "break :blk arr[1] + arr[2] + arr[3]; }",
+                \\blk: {
+                \\    var arr = [_]u8{ 1, 2, 3, 4 };
+                \\    @memmove(arr[1..4], arr[0..3]);
+                \\    break :blk arr[1] + arr[2] + arr[3];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var arr = [_]u8{ 1, 2, 3, 4 };
@@ -163,8 +233,12 @@ test "compliance: @memset writes a value to every element" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { var buf: [4]u8 = undefined; @memset(&buf, 7); " ++
-                    "break :blk buf[0] + buf[3]; }",
+                \\blk: {
+                \\    var buf: [4]u8 = undefined;
+                \\    @memset(&buf, 7);
+                \\    break :blk buf[0] + buf[3];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var buf: [4]u8 = undefined;
@@ -174,8 +248,12 @@ test "compliance: @memset writes a value to every element" {
         },
         .{
             .src = &.{
-                "blk: { var buf = [_]u8{ 1, 2, 3 }; @memset(buf[0..2], 0); " ++
-                    "break :blk buf[0] + buf[2]; }",
+                \\blk: {
+                \\    var buf = [_]u8{ 1, 2, 3 };
+                \\    @memset(buf[0..2], 0);
+                \\    break :blk buf[0] + buf[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var buf = [_]u8{ 1, 2, 3 };
@@ -196,8 +274,13 @@ test "compliance: @memcpy ported behavior cases" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { var foo = [_]u8{ 65, 66, 67 }; var bar: [3]u8 = undefined; " ++
-                    "@memcpy(&bar, &foo); break :blk bar[2]; }",
+                \\blk: {
+                \\    var foo = [_]u8{ 65, 66, 67 };
+                \\    var bar: [3]u8 = undefined;
+                \\    @memcpy(&bar, &foo);
+                \\    break :blk bar[2];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var foo = [_]u8{ 65, 66, 67 };
@@ -208,9 +291,14 @@ test "compliance: @memcpy ported behavior cases" {
         },
         .{
             .src = &.{
-                "blk: { var buf: [5]u8 = undefined; const dst: []u8 = &buf; " ++
-                    "const src: []const u8 = \"hello\"; @memcpy(dst, src); " ++
-                    "break :blk @as(u16, buf[0]) + buf[4]; }",
+                \\blk: {
+                \\    var buf: [5]u8 = undefined;
+                \\    const dst: []u8 = &buf;
+                \\    const src: []const u8 = "hello";
+                \\    @memcpy(dst, src);
+                \\    break :blk @as(u16, buf[0]) + buf[4];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var buf: [5]u8 = undefined;
@@ -222,8 +310,13 @@ test "compliance: @memcpy ported behavior cases" {
         },
         .{
             .src = &.{
-                "blk: { var buf: [3]void = undefined; const s: []void = &buf; @memcpy(s, s); " ++
-                    "break :blk @as(u8, 42); }",
+                \\blk: {
+                \\    var buf: [3]void = undefined;
+                \\    const s: []void = &buf;
+                \\    @memcpy(s, s);
+                \\    break :blk @as(u8, 42);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 var buf: [3]void = undefined;
@@ -235,9 +328,13 @@ test "compliance: @memcpy ported behavior cases" {
         // ? A `var` of a comptime-only type ([N]type) is comptime, so the line is too.
         .{
             .src = &.{
-                "comptime blk: { const in: [2]type = .{ u8, u16 }; " ++
-                    "var out: [2]type = undefined; @memcpy(&out, &in); " ++
-                    "break :blk out[0] == u8 and out[1] == u16; }",
+                \\comptime blk: {
+                \\    const in: [2]type = .{ u8, u16 };
+                \\    var out: [2]type = undefined;
+                \\    @memcpy(&out, &in);
+                \\    break :blk out[0] == u8 and out[1] == u16;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const in: [2]type = .{ u8, u16 };
@@ -294,8 +391,12 @@ test "compliance: empty init to array and slice-via-address-of" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { slice: [:null]const ?[*:0]const u8 }; " ++
-                    "const e: S = .{ .slice = &.{} }; break :blk e.slice.len; }",
+                \\blk: {
+                \\    const S = struct { slice: [:null]const ?[*:0]const u8 };
+                \\    const e: S = .{ .slice = &.{} };
+                \\    break :blk e.slice.len;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { slice: [:null]const ?[*:0]const u8 };
@@ -364,8 +465,12 @@ test "compliance: sentinel array types ([N:S]T)" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { x: u8 }; const T = [2:S{ .x = 0 }]S; " ++
-                    "break :blk @sizeOf(T); }",
+                \\blk: {
+                \\    const S = struct { x: u8 };
+                \\    const T = [2:S{ .x = 0 }]S;
+                \\    break :blk @sizeOf(T);
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -380,8 +485,12 @@ test "compliance: slices nested in structs and arrays of slices" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { name: []const u8 }; " ++
-                    "const s = S{ .name = \"hello\" }; break :blk s.name.len; }",
+                \\blk: {
+                \\    const S = struct { name: []const u8 };
+                \\    const s = S{ .name = "hello" };
+                \\    break :blk s.name.len;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { name: []const u8 };
@@ -391,8 +500,12 @@ test "compliance: slices nested in structs and arrays of slices" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { name: []const u8 }; const s = S{ .name = \"abc\" }; " ++
-                    "break :blk s.name[1]; }",
+                \\blk: {
+                \\    const S = struct { name: []const u8 };
+                \\    const s = S{ .name = "abc" };
+                \\    break :blk s.name[1];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { name: []const u8 };
@@ -402,8 +515,11 @@ test "compliance: slices nested in structs and arrays of slices" {
         },
         .{
             .src = &.{
-                "blk: { const arr = [_][]const u8{ \"a\", \"bb\", \"ccc\" }; " ++
-                    "break :blk arr[2].len; }",
+                \\blk: {
+                \\    const arr = [_][]const u8{ "a", "bb", "ccc" };
+                \\    break :blk arr[2].len;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr = [_][]const u8{ "a", "bb", "ccc" };
@@ -412,8 +528,11 @@ test "compliance: slices nested in structs and arrays of slices" {
         },
         .{
             .src = &.{
-                "blk: { const arr = [_][]const u8{ \"a\", \"bb\", \"ccc\" }; " ++
-                    "break :blk arr[0][0]; }",
+                \\blk: {
+                \\    const arr = [_][]const u8{ "a", "bb", "ccc" };
+                \\    break :blk arr[0][0];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const arr = [_][]const u8{ "a", "bb", "ccc" };
@@ -422,8 +541,12 @@ test "compliance: slices nested in structs and arrays of slices" {
         },
         .{
             .src = &.{
-                "blk: { const W = struct { rows: [2][]const u8 }; " ++
-                    "const w = W{ .rows = .{ \"xy\", \"z\" } }; break :blk w.rows[0][1]; }",
+                \\blk: {
+                \\    const W = struct { rows: [2][]const u8 };
+                \\    const w = W{ .rows = .{ "xy", "z" } };
+                \\    break :blk w.rows[0][1];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const W = struct { rows: [2][]const u8 };

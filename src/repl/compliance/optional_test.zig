@@ -41,8 +41,13 @@ test "compliance: struct/union init through an optional result location" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "(struct { const S = struct { a: u8, b: u8 }; " ++
-                    "fn f() ?S { return .{ .a = 3, .b = 9 }; } }).f().?.b",
+                \\(struct {
+                \\    const S = struct { a: u8, b: u8 };
+                \\    fn f() ?S {
+                \\        return .{ .a = 3, .b = 9 };
+                \\    }
+                \\}).f().?.b
+                ,
             },
             .want = compliance.want((struct {
                 const S = struct { a: u8, b: u8 };
@@ -53,8 +58,13 @@ test "compliance: struct/union init through an optional result location" {
         },
         .{
             .src = &.{
-                "(struct { const U = union(enum) { x: u8, y: u16 }; " ++
-                    "fn f() ?U { return .{ .x = 7 }; } }).f().?.x",
+                \\(struct {
+                \\    const U = union(enum) { x: u8, y: u16 };
+                \\    fn f() ?U {
+                \\        return .{ .x = 7 };
+                \\    }
+                \\}).f().?.x
+                ,
             },
             .want = compliance.want((struct {
                 const Un = union(enum) { x: u8, y: u16 };
@@ -65,8 +75,13 @@ test "compliance: struct/union init through an optional result location" {
         },
         .{
             .src = &.{
-                "((struct { const S = struct { a: u8, b: u8 }; " ++
-                    "fn f() anyerror!S { return .{ .a = 3, .b = 9 }; } }).f() catch unreachable).b",
+                \\((struct {
+                \\    const S = struct { a: u8, b: u8 };
+                \\    fn f() anyerror!S {
+                \\        return .{ .a = 3, .b = 9 };
+                \\    }
+                \\}).f() catch unreachable).b
+                ,
             },
             .want = compliance.want(((struct {
                 const S = struct { a: u8, b: u8 };
@@ -77,8 +92,13 @@ test "compliance: struct/union init through an optional result location" {
         },
         .{
             .src = &.{
-                "((struct { const U = union(enum) { x: u8, y: u16 }; " ++
-                    "fn f() anyerror!U { return .{ .x = 7 }; } }).f() catch unreachable).x",
+                \\((struct {
+                \\    const U = union(enum) { x: u8, y: u16 };
+                \\    fn f() anyerror!U {
+                \\        return .{ .x = 7 };
+                \\    }
+                \\}).f() catch unreachable).x
+                ,
             },
             .want = compliance.want(((struct {
                 const Un = union(enum) { x: u8, y: u16 };
@@ -112,8 +132,15 @@ test "compliance: try and pointer-form catch unwrap error unions" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const g = struct { fn g(x: anyerror!u8) anyerror!u8 { " ++
-                    "return (try x) + 1; } }.g; break :blk g(5) catch 0; }",
+                \\blk: {
+                \\    const g = struct {
+                \\        fn g(x: anyerror!u8) anyerror!u8 {
+                \\            return (try x) + 1;
+                \\        }
+                \\    }.g;
+                \\    break :blk g(5) catch 0;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const g = struct {
@@ -126,8 +153,15 @@ test "compliance: try and pointer-form catch unwrap error unions" {
         },
         .{
             .src = &.{
-                "blk: { const g = struct { fn g(x: anyerror!u8) anyerror!u8 { " ++
-                    "return (try x) + 1; } }.g; break :blk g(error.Bad) catch 99; }",
+                \\blk: {
+                \\    const g = struct {
+                \\        fn g(x: anyerror!u8) anyerror!u8 {
+                \\            return (try x) + 1;
+                \\        }
+                \\    }.g;
+                \\    break :blk g(error.Bad) catch 99;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const g = struct {

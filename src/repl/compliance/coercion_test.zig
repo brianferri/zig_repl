@@ -383,8 +383,10 @@ test "compliance: an anytype generic dispatches over the argument type (math.ord
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "fn cmp(a: anytype, b: anytype) i8 { " ++
-                    "return if (a < b) -1 else if (a > b) 1 else 0; }",
+                \\fn cmp(a: anytype, b: anytype) i8 {
+                \\    return if (a < b) -1 else if (a > b) 1 else 0;
+                \\}
+                ,
                 "cmp(3, 7)",
             },
             .want = compliance.want((struct {
@@ -395,8 +397,10 @@ test "compliance: an anytype generic dispatches over the argument type (math.ord
         },
         .{
             .src = &.{
-                "fn cmp(a: anytype, b: anytype) i8 { " ++
-                    "return if (a < b) -1 else if (a > b) 1 else 0; }",
+                \\fn cmp(a: anytype, b: anytype) i8 {
+                \\    return if (a < b) -1 else if (a > b) 1 else 0;
+                \\}
+                ,
                 "cmp(9, 4)",
             },
             .want = compliance.want((struct {
@@ -407,8 +411,10 @@ test "compliance: an anytype generic dispatches over the argument type (math.ord
         },
         .{
             .src = &.{
-                "fn cmp(a: anytype, b: anytype) i8 { " ++
-                    "return if (a < b) -1 else if (a > b) 1 else 0; }",
+                \\fn cmp(a: anytype, b: anytype) i8 {
+                \\    return if (a < b) -1 else if (a > b) 1 else 0;
+                \\}
+                ,
                 "cmp(5, 5)",
             },
             .want = compliance.want((struct {
@@ -419,8 +425,10 @@ test "compliance: an anytype generic dispatches over the argument type (math.ord
         },
         .{
             .src = &.{
-                "fn cmp(a: anytype, b: anytype) i8 { " ++
-                    "return if (a < b) -1 else if (a > b) 1 else 0; }",
+                \\fn cmp(a: anytype, b: anytype) i8 {
+                \\    return if (a < b) -1 else if (a > b) 1 else 0;
+                \\}
+                ,
                 "cmp(@as(f64, 1.5), @as(f64, 2.5))",
             },
             .want = compliance.want((struct {
@@ -474,8 +482,11 @@ test "compliance: multi-arg @TypeOf peer-resolves the operand types" {
 }
 
 test "compliance: std.math.clamp-style anytype generic with @TypeOf(v, lo, hi)" {
-    const clamp = "fn clamp(v: anytype, lo: anytype, hi: anytype) @TypeOf(v, lo, hi) { " ++
-        "return if (v < lo) lo else if (v > hi) hi else v; }";
+    const clamp =
+        \\fn clamp(v: anytype, lo: anytype, hi: anytype) @TypeOf(v, lo, hi) {
+        \\    return if (v < lo) lo else if (v > hi) hi else v;
+        \\}
+    ;
     try compliance.check(a, &.{
         .{ .src = &.{ clamp, "clamp(5, 0, 10)" }, .want = compliance.want((struct {
             fn cl(v: anytype, lo: anytype, hi: anytype) @TypeOf(v, lo, hi) {
@@ -613,8 +624,12 @@ test "compliance: a tuple coerces to an array or vector" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const t = .{ @as(i32, 1), @as(i32, 2), @as(i32, 3) }; " ++
-                    "const arr: [3]i32 = t; break :blk arr; }",
+                \\blk: {
+                \\    const t = .{ @as(i32, 1), @as(i32, 2), @as(i32, 3) };
+                \\    const arr: [3]i32 = t;
+                \\    break :blk arr;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const t = .{ @as(i32, 1), @as(i32, 2), @as(i32, 3) };
@@ -638,8 +653,12 @@ test "compliance: a tuple coerces to an array or vector" {
         },
         .{
             .src = &.{
-                "blk: { const t = .{ @as(u8, 1), @as(u8, 2), @as(u8, 3) }; " ++
-                    "const arr: [3:0]u8 = t; break :blk arr[3]; }",
+                \\blk: {
+                \\    const t = .{ @as(u8, 1), @as(u8, 2), @as(u8, 3) };
+                \\    const arr: [3:0]u8 = t;
+                \\    break :blk arr[3];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const t = .{ @as(u8, 1), @as(u8, 2), @as(u8, 3) };
@@ -667,8 +686,11 @@ test "compliance: an anonymous array literal initializes through ?/! result type
         },
         .{
             .src = &.{
-                "blk: { const x: anyerror![2]i32 = .{ 7, 8 }; " ++
-                    "break :blk (x catch unreachable)[0]; }",
+                \\blk: {
+                \\    const x: anyerror![2]i32 = .{ 7, 8 };
+                \\    break :blk (x catch unreachable)[0];
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const x: anyerror![2]i32 = .{ 7, 8 };

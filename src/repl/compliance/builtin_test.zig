@@ -31,8 +31,11 @@ test "compliance: @backingInt and @fromBackingInt round-trip enums and bitpack s
         },
         .{
             .src = &.{
-                "blk: { const E = enum(u8) { a, b = 5 }; " ++
-                    "break :blk @as(E, @fromBackingInt(5)) == E.b; }",
+                \\blk: {
+                \\    const E = enum(u8) { a, b = 5 };
+                \\    break :blk @as(E, @fromBackingInt(5)) == E.b;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum(u8) { a, b = 5 };
@@ -41,8 +44,11 @@ test "compliance: @backingInt and @fromBackingInt round-trip enums and bitpack s
         },
         .{
             .src = &.{
-                "blk: { const PS = bitpack struct(u8) { lo: u4, hi: u4 }; " ++
-                    "break :blk @backingInt(PS{ .lo = 1, .hi = 2 }); }",
+                \\blk: {
+                \\    const PS = bitpack struct(u8) { lo: u4, hi: u4 };
+                \\    break :blk @backingInt(PS{ .lo = 1, .hi = 2 });
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const PS = bitpack struct(u8) { lo: u4, hi: u4 };
@@ -51,8 +57,11 @@ test "compliance: @backingInt and @fromBackingInt round-trip enums and bitpack s
         },
         .{
             .src = &.{
-                "blk: { const PS = bitpack struct(u8) { lo: u4, hi: u4 }; " ++
-                    "break :blk @as(PS, @fromBackingInt(0x21)).hi; }",
+                \\blk: {
+                \\    const PS = bitpack struct(u8) { lo: u4, hi: u4 };
+                \\    break :blk @as(PS, @fromBackingInt(0x21)).hi;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const PS = bitpack struct(u8) { lo: u4, hi: u4 };
@@ -96,15 +105,29 @@ test "compliance: @inComptime holds in a comptime expression" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const F = struct { fn f() bool { return @inComptime(); } }; " ++
-                    "break :blk F.f(); }",
+                \\blk: {
+                \\    const F = struct {
+                \\        fn f() bool {
+                \\            return @inComptime();
+                \\        }
+                \\    };
+                \\    break :blk F.f();
+                \\}
+                ,
             },
             .want = compliance.want(false),
         },
         .{
             .src = &.{
-                "comptime blk: { const F = struct { fn f() bool { return @inComptime(); } }; " ++
-                    "break :blk F.f(); }",
+                \\comptime blk: {
+                \\    const F = struct {
+                \\        fn f() bool {
+                \\            return @inComptime();
+                \\        }
+                \\    };
+                \\    break :blk F.f();
+                \\}
+                ,
             },
             .want = compliance.want(true),
         },

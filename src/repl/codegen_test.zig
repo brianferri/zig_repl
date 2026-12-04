@@ -20,8 +20,11 @@ test "compiles a printing program (compiler_rt linked) to a wasm binary" {
         build_options.cache_dir,
         .{ .cpu_arch = .wasm32, .os_tag = .wasi },
         .Exe,
-        "const std = @import(\"std\");\npub fn main() void {\n" ++
-            "    std.debug.print(\"hi from codegen\\n\", .{});\n}",
+        \\const std = @import("std");
+        \\pub fn main() void {
+        \\    std.debug.print("hi from codegen\n", .{});
+        \\}
+    ,
         out_path,
         &diag,
     ) catch |err| {

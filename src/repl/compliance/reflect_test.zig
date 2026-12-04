@@ -7,8 +7,12 @@ test "compliance: @field reads a field by comptime-string name" {
     try compliance.check(a, &.{
         .{
             .src = &.{
-                "blk: { const S = struct { x: u32, y: u8 }; const s = S{ .x = 7, .y = 3 }; " ++
-                    "break :blk @field(s, \"x\"); }",
+                \\blk: {
+                \\    const S = struct { x: u32, y: u8 };
+                \\    const s = S{ .x = 7, .y = 3 };
+                \\    break :blk @field(s, "x");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { x: u32, y: u8 };
@@ -18,8 +22,12 @@ test "compliance: @field reads a field by comptime-string name" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { x: u32, y: u8 }; const s = S{ .x = 7, .y = 3 }; " ++
-                    "break :blk @field(s, \"x\") + @field(s, \"y\"); }",
+                \\blk: {
+                \\    const S = struct { x: u32, y: u8 };
+                \\    const s = S{ .x = 7, .y = 3 };
+                \\    break :blk @field(s, "x") + @field(s, "y");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { x: u32, y: u8 };
@@ -29,8 +37,12 @@ test "compliance: @field reads a field by comptime-string name" {
         },
         .{
             .src = &.{
-                "blk: { const U = union(enum) { a: u8, b: bool }; const u = U{ .a = 5 }; " ++
-                    "break :blk @field(u, \"a\"); }",
+                \\blk: {
+                \\    const U = union(enum) { a: u8, b: bool };
+                \\    const u = U{ .a = 5 };
+                \\    break :blk @field(u, "a");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const U = union(enum) { a: u8, b: bool };
@@ -40,8 +52,11 @@ test "compliance: @field reads a field by comptime-string name" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum { north, south }; " ++
-                    "break :blk @field(E, \"south\") == E.south; }",
+                \\blk: {
+                \\    const E = enum { north, south };
+                \\    break :blk @field(E, "south") == E.south;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum { north, south };
@@ -64,8 +79,13 @@ test "compliance: @field reads a field by comptime-string name" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { x: u32, y: u8 }; const s = S{ .x = 7, .y = 3 }; " ++
-                    "const p = &@field(s, \"x\"); break :blk p.*; }",
+                \\blk: {
+                \\    const S = struct { x: u32, y: u8 };
+                \\    const s = S{ .x = 7, .y = 3 };
+                \\    const p = &@field(s, "x");
+                \\    break :blk p.*;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { x: u32, y: u8 };
@@ -76,8 +96,13 @@ test "compliance: @field reads a field by comptime-string name" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { x: u32, y: u8 }; var s = S{ .x = 1, .y = 2 }; " ++
-                    "@field(s, \"x\") = 9; break :blk s.x; }",
+                \\blk: {
+                \\    const S = struct { x: u32, y: u8 };
+                \\    var s = S{ .x = 1, .y = 2 };
+                \\    @field(s, "x") = 9;
+                \\    break :blk s.x;
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { x: u32, y: u8 };
@@ -88,8 +113,13 @@ test "compliance: @field reads a field by comptime-string name" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { x: u32, y: u8 }; const s = S{ .x = 7, .y = 3 }; " ++
-                    "const n: []const u8 = \"x\"; break :blk @field(s, n); }",
+                \\blk: {
+                \\    const S = struct { x: u32, y: u8 };
+                \\    const s = S{ .x = 7, .y = 3 };
+                \\    const n: []const u8 = "x";
+                \\    break :blk @field(s, n);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { x: u32, y: u8 };
@@ -100,9 +130,12 @@ test "compliance: @field reads a field by comptime-string name" {
         },
         .{
             .src = &.{
-                "blk: { const N = struct { inner: struct { x: u8 } }; " ++
-                    "const s = N{ .inner = .{ .x = 3 } }; " ++
-                    "break :blk @field(@field(s, \"inner\"), \"x\"); }",
+                \\blk: {
+                \\    const N = struct { inner: struct { x: u8 } };
+                \\    const s = N{ .inner = .{ .x = 3 } };
+                \\    break :blk @field(@field(s, "inner"), "x");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const N = struct { inner: struct { x: u8 } };
@@ -112,15 +145,23 @@ test "compliance: @field reads a field by comptime-string name" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { x: u32, y: u8 }; const s = S{ .x = 1, .y = 2 }; " ++
-                    "break :blk @field(s, \"z\"); }",
+                \\blk: {
+                \\    const S = struct { x: u32, y: u8 };
+                \\    const s = S{ .x = 1, .y = 2 };
+                \\    break :blk @field(s, "z");
+                \\}
+                ,
             },
             .reject = true,
         },
         .{
             .src = &.{
-                "blk: { const U = union(enum) { a: u8, b: bool }; const u = U{ .a = 5 }; " ++
-                    "break :blk @field(u, \"b\"); }",
+                \\blk: {
+                \\    const U = union(enum) { a: u8, b: bool };
+                \\    const u = U{ .a = 5 };
+                \\    break :blk @field(u, "b");
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -130,15 +171,24 @@ test "compliance: @field reads a field by comptime-string name" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { x: u32, y: u8 }; const s = S{ .x = 1, .y = 2 }; " ++
-                    "@field(s, \"x\") = 9; break :blk s.x; }",
+                \\blk: {
+                \\    const S = struct { x: u32, y: u8 };
+                \\    const s = S{ .x = 1, .y = 2 };
+                \\    @field(s, "x") = 9;
+                \\    break :blk s.x;
+                \\}
+                ,
             },
             .reject = true,
         },
         .{
             .src = &.{
-                "blk: { const S = struct { x: u32, y: u8 }; const s = S{ .x = 1, .y = 2 }; " ++
-                    "break :blk @field(s, 5); }",
+                \\blk: {
+                \\    const S = struct { x: u32, y: u8 };
+                \\    const s = S{ .x = 1, .y = 2 };
+                \\    break :blk @field(s, 5);
+                \\}
+                ,
             },
             .reject = true,
         },
@@ -177,8 +227,11 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const U = union(enum) { a: u8, b: bool }; " ++
-                    "break :blk @hasField(U, \"c\"); }",
+                \\blk: {
+                \\    const U = union(enum) { a: u8, b: bool };
+                \\    break :blk @hasField(U, "c");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const U = union(enum) { a: u8, b: bool };
@@ -240,8 +293,11 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const Tup = struct { u32, u8 }; " ++
-                    "break :blk @hasField(Tup, \"9999999999999999999999999\"); }",
+                \\blk: {
+                \\    const Tup = struct { u32, u8 };
+                \\    break :blk @hasField(Tup, "9999999999999999999999999");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const Tup = struct { u32, u8 };
@@ -250,8 +306,14 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { a: i32, pub const nope = 1; }; " ++
-                    "break :blk @hasField(S, \"nope\"); }",
+                \\blk: {
+                \\    const S = struct {
+                \\        a: i32,
+                \\        pub const nope = 1;
+                \\    };
+                \\    break :blk @hasField(S, "nope");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct {
@@ -263,8 +325,14 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const U = union { a: u64, pub const nope = 1; }; " ++
-                    "break :blk @hasField(U, \"nope\"); }",
+                \\blk: {
+                \\    const U = union {
+                \\        a: u64,
+                \\        pub const nope = 1;
+                \\    };
+                \\    break :blk @hasField(U, "nope");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const U = union {
@@ -276,8 +344,14 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const E = enum { a, pub const nope = 1; }; " ++
-                    "break :blk @hasField(E, \"nope\"); }",
+                \\blk: {
+                \\    const E = enum {
+                \\        a,
+                \\        pub const nope = 1;
+                \\    };
+                \\    break :blk @hasField(E, "nope");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const E = enum {
@@ -289,8 +363,12 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const S = struct { xx: u8 }; const n: []const u8 = \"xx\"; " ++
-                    "break :blk @hasField(S, n); }",
+                \\blk: {
+                \\    const S = struct { xx: u8 };
+                \\    const n: []const u8 = "xx";
+                \\    break :blk @hasField(S, n);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const S = struct { xx: u8 };
@@ -362,8 +440,14 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const B = struct { nope: i32, const hi = 1; }; " ++
-                    "break :blk @hasDecl(B, \"hi\"); }",
+                \\blk: {
+                \\    const B = struct {
+                \\        nope: i32,
+                \\        const hi = 1;
+                \\    };
+                \\    break :blk @hasDecl(B, "hi");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const B = struct {
@@ -375,8 +459,14 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const B = struct { nope: i32, pub var blah = 3; }; " ++
-                    "break :blk @hasDecl(B, \"blah\"); }",
+                \\blk: {
+                \\    const B = struct {
+                \\        nope: i32,
+                \\        pub var blah = 3;
+                \\    };
+                \\    break :blk @hasDecl(B, "blah");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const B = struct {
@@ -388,8 +478,14 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const B = struct { nope: i32, const hi = 1; }; " ++
-                    "break :blk @hasDecl(B, \"nope\"); }",
+                \\blk: {
+                \\    const B = struct {
+                \\        nope: i32,
+                \\        const hi = 1;
+                \\    };
+                \\    break :blk @hasDecl(B, "nope");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const B = struct {
@@ -413,8 +509,14 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const T = struct { const K = 9; }; const n: []const u8 = \"K\"; " ++
-                    "break :blk @hasDecl(T, n); }",
+                \\blk: {
+                \\    const T = struct {
+                \\        const K = 9;
+                \\    };
+                \\    const n: []const u8 = "K";
+                \\    break :blk @hasDecl(T, n);
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const T = struct {
@@ -426,8 +528,15 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const O = struct { const I = struct { const K = 7; }; }; " ++
-                    "break :blk @hasDecl(O.I, \"K\"); }",
+                \\blk: {
+                \\    const O = struct {
+                \\        const I = struct {
+                \\            const K = 7;
+                \\        };
+                \\    };
+                \\    break :blk @hasDecl(O.I, "K");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const O = struct {
@@ -440,8 +549,13 @@ test "compliance: @hasField and @hasDecl" {
         },
         .{
             .src = &.{
-                "blk: { const O = struct { const I = struct {}; }; " ++
-                    "break :blk @hasDecl(O, \"I\"); }",
+                \\blk: {
+                \\    const O = struct {
+                \\        const I = struct {};
+                \\    };
+                \\    break :blk @hasDecl(O, "I");
+                \\}
+                ,
             },
             .want = compliance.want(blk: {
                 const O = struct {
