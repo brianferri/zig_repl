@@ -11,6 +11,18 @@ export function element(id, type) {
 }
 
 /**
+ * What a worker's `error` event reports: an uncaught exception arrives as an `ErrorEvent`, and a
+ * script that failed to load as a plain `Event` (see
+ * https://html.spec.whatwg.org/multipage/workers.html#worker-processing-model).
+ * @param {Event} event
+ * @returns {string}
+ */
+export function workerError(event) {
+    if (!(event instanceof ErrorEvent)) return "its script failed to load";
+    return event.message;
+}
+
+/**
  * A sequence of requests in which each new one supersedes those before it, so a reply that
  * arrives after a newer request started is dropped.
  * @returns {() => () => boolean} starts a request, returning whether it is still the latest.

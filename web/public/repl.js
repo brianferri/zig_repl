@@ -1,18 +1,13 @@
 // The page's binding to the compiler. The compiler runs in a worker (see `workers/compiler.js`),
 // so every call that reaches it is asynchronous and the page stays responsive while a line runs.
 // `stop` ends whatever the compiler is doing by replacing its worker, which starts an empty
-// session; the same replacement follows a crash. A compiled program runs in a worker of its own
-// (see `workers/program.js`), which `stopProgram` ends. The environment's files are the page's own
-// (see `environment.js`), and each change is passed on to the compiler's worker.
+// session; the same replacement follows a crash. A compiled program runs in the program runner
+// (see `runner.js`), and the environment's files are the page's own (see `environment.js`), each
+// change passed on to the compiler's worker.
 
-import {
-    environmentFs,
-    environmentPathValid,
-    environmentSnapshot,
-    environmentStore,
-} from "./environment.js";
-import { ConnectionQueue } from "./ConnectionQueue.js";
-import * as http from "./http.js";
+import { environmentFs, environmentSnapshot, environmentStore } from "./environment.js";
+import { workerError } from "./dom.js";
+import { programRunner } from "./runner.js";
 
 /** @typedef {import("./http.js").HttpRequest} HttpRequest */
 /** @typedef {import("./http.js").HttpResponse} HttpResponse */
@@ -135,17 +130,7 @@ import * as http from "./http.js";
  * @property {() => Promise<void>} stop
  */
 
-/**
- * What a caller of `run` hears while the program runs: `onStart` once the program is compiled
- * and starting, `onListen` with the port each time the program starts listening on one, and
- * `onOutput` with what it prints as it prints it. With `onOutput`, the settled promise carries
- * only how the program ended; without it, everything the program printed too.
- * @typedef {object} RunHooks
- * @property {() => void} [onStart]
- * @property {(port: number) => void} [onListen]
- * @property {(text: string) => void} [onOutput]
- */
-
+/** @typedef {import("./runner.js").RunHooks} RunHooks */
 /** @typedef {import("./environment.js").FsEntry} FsEntry */
 /** @typedef {import("./environment.js").Fs} Fs */
 
@@ -171,18 +156,6 @@ import * as http from "./http.js";
  * A reply from the compiler's worker: the operation's value, or the error that stopped it.
  * @typedef {{ ok: true, value: unknown } | { ok: false, error: string }} Reply
  */
-
-/**
- * What a worker's `error` event reports: an uncaught exception arrives as an `ErrorEvent`, and a
- * script that failed to load as a plain `Event` (see
- * https://html.spec.whatwg.org/multipage/workers.html#worker-processing-model).
- * @param {Event} event
- * @returns {string}
- */
-function workerError(event) {
-    if (!(event instanceof ErrorEvent)) return "its script failed to load";
-    return event.message;
-}
 
 /**
  * What the page hears from the binding: `onClear` runs for `:clear`; `onRestart` runs when the
@@ -398,177 +371,17 @@ export async function loadRepl(hooks = {}) {
     const fs = environmentFs(store, passOn);
 
     /**
-     * A connection waiting on the program's response: the bytes the program wrote on it so far,
-     * and how to hand over the parsed response once the program closes it.
-     * @typedef {object} PendingConnection
-     * @property {Array<Uint8Array>} chunks
-     * @property {(response: HttpResponse) => void} resolve
+     * Compiles the environment's file at `path` for the program runner, with why the compiler
+     * stopped in place of compile errors when it did.
+     * @type {import("./runner.js").Compile}
      */
-
-    /**
-     * The running program: its worker, how to finish its `run`, and, on an isolated page, the
-     * queue its connections go through, the connections it hasn't closed yet and the ports it
-     * listens on.
-     * @typedef {object} Program
-     * @property {Worker} worker
-     * @property {(status: string) => void} finish
-     * @property {ConnectionQueue | null} connectionQueue
-     * @property {Map<number, PendingConnection>} connections
-     * @property {Set<number>} ports
-     */
-
-    /** @type {Program | null} */
-    let program = null;
-    let connectionNext = 1;
-
-    /**
-     * Hands `httpRequest` to the running program as a new connection on the socket listening on
-     * `port`.
-     * @param {HttpRequest} httpRequest
-     * @param {number} port
-     * @returns {Promise<HttpResponse | null>} the program's response, once it closes the
-     *   connection, or null when nothing listens on `port`.
-     */
-    function serve(httpRequest, port) {
-        if (program === null || program.connectionQueue === null || !program.ports.has(port)) {
-            return Promise.resolve(null);
-        }
-        const id = connectionNext;
-        connectionNext += 1;
-        const { connections, connectionQueue } = program;
-        return new Promise((resolve) => {
-            connections.set(id, { chunks: [], resolve });
-            void connectionQueue.push(id, port, http.requestBytes(httpRequest));
-        });
-    }
-
-    /**
-     * Ends connection `id` with the response `respond` builds from what the program wrote on it.
-     * @param {Program} owner
-     * @param {number} id
-     * @param {(chunks: Array<Uint8Array>) => HttpResponse} respond
-     */
-    function connectionEnd(owner, id, respond) {
-        const connection = owner.connections.get(id);
-        if (connection === undefined) return;
-        owner.connections.delete(id);
-        connection.resolve(respond(connection.chunks));
-    }
-
-    /**
-     * Ends connection `id` with what the program wrote on it.
-     * @param {Program} owner
-     * @param {number} id
-     */
-    function connectionClose(owner, id) {
-        connectionEnd(owner, id, (chunks) => http.responseParse(http.chunksJoin(chunks)));
-    }
-
-    /**
-     * Ends connection `id`, which the program refused: its socket stopped listening, or its
-     * backlog was full.
-     * @param {Program} owner
-     * @param {number} id
-     */
-    function connectionRefuse(owner, id) {
-        const message = "the program refused the connection\n";
-        connectionEnd(owner, id, () => http.responseText(502, message));
-    }
-
-    function stopProgram() {
-        if (program === null) return;
-        program.worker.terminate();
-        program.finish("[stopped]");
-    }
-
-    /**
-     * @param {string} path
-     * @param {RunHooks} [runHooks]
-     * @returns {Promise<string>}
-     */
-    async function run(path, runHooks = {}) {
-        const { onStart, onListen, onOutput } = runHooks;
-        stopProgram();
-        if (!environmentPathValid(path)) return `not a file path: ${path}\n`;
+    async function compile(path) {
         const reply = await guarded("compile", [path]);
-        if (!reply.ok) return restartedText(reply.error);
-        const compiled = /** @type {{ program: Uint8Array | null, text: string }} */ (reply.value);
-        if (compiled.program === null) return compiled.text;
-        const bytes = compiled.program;
-
-        return new Promise((resolve) => {
-            const programUrl = new URL("./workers/program.js", import.meta.url);
-            const programWorker = new Worker(programUrl, { type: "module" });
-            const stream = new TextDecoder();
-            let output = "";
-            /** @param {string} piece */
-            function emit(piece) {
-                if (onOutput === undefined) output += piece;
-                else onOutput(piece);
-            }
-            const sharing = typeof SharedArrayBuffer === "function";
-            const queueMemory = sharing && crossOriginIsolated ? ConnectionQueue.allocate() : null;
-            /** @type {Program} */
-            const owner = {
-                worker: programWorker,
-                finish,
-                connectionQueue: queueMemory === null ? null : new ConnectionQueue(queueMemory),
-                connections: new Map(),
-                ports: new Set(),
-            };
-
-            /** @param {string} status */
-            function finish(status) {
-                if (program !== owner) return;
-                program = null;
-                programWorker.terminate();
-                const message = "the program ended before it responded\n";
-                for (const id of [...owner.connections.keys()]) {
-                    connectionEnd(owner, id, () => http.responseText(502, message));
-                }
-                emit(stream.decode());
-                const separator = output.length === 0 || output.endsWith("\n") ? "" : "\n";
-                resolve(status.length === 0 ? output : `${output}${separator}${status}\n`);
-            }
-
-            program = owner;
-            programWorker.addEventListener("message", (event) => {
-                const { data } = event;
-                switch (data.event) {
-                    case "output":
-                        emit(stream.decode(data.chunk, { stream: true }));
-                        break;
-                    case "listening":
-                        owner.ports.add(data.port);
-                        onListen?.(data.port);
-                        break;
-                    case "stopped-listening":
-                        owner.ports.delete(data.port);
-                        break;
-                    case "emptied":
-                        owner.connectionQueue?.emptied();
-                        break;
-                    case "refused":
-                        connectionRefuse(owner, data.id);
-                        break;
-                    case "send":
-                        owner.connections.get(data.id)?.chunks.push(data.chunk);
-                        break;
-                    case "close":
-                        connectionClose(owner, data.id);
-                        break;
-                    case "exit":
-                        finish(data.status);
-                        break;
-                }
-            });
-            programWorker.addEventListener("error", (event) => {
-                finish(`[the program crashed: ${workerError(event)}]`);
-            });
-            programWorker.postMessage({ program: bytes, queueMemory }, [bytes.buffer]);
-            onStart?.();
-        });
+        if (!reply.ok) return { program: null, text: restartedText(reply.error) };
+        return /** @type {{ program: Uint8Array | null, text: string }} */ (reply.value);
     }
+
+    const { run, serve, stopProgram } = programRunner(compile);
 
     return {
         evalLine: (line) => text("evalLine", line),
