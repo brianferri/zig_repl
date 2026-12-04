@@ -1,13 +1,13 @@
-// The browser frontend over the real Zig compiler compiled to wasm (see `wasm.js`): the repl tab
+// The browser frontend over the real Zig compiler compiled to wasm (see `repl.js`): the repl tab
 // evaluates lines in a persistent session through the shared line editor, the explorer shows each
 // stage a snippet compiles through (see `explorer.js`), and the environment tab edits a tree of
 // files it compiles and runs.
 
-import { loadRepl } from "./wasm.js";
+import { loadRepl } from "./repl.js";
 import { element } from "./dom.js";
 import { startExplorer } from "./explorer.js";
 
-/** @typedef {import("./wasm.js").FsEntry} FsEntry */
+/** @typedef {import("./environment.js").FsEntry} FsEntry */
 
 const replOutput = element("repl-output", HTMLElement);
 const replInput = element("repl-input", HTMLTextAreaElement);
@@ -19,7 +19,7 @@ replOutput.textContent = "loading the standard library and compiler...\n";
 
 /**
  * How the page serves a request its service worker forwards, once the compiler has started.
- * @type {import("./wasm.js").Binding["serve"] | null}
+ * @type {import("./repl.js").Binding["serve"] | null}
  */
 let serve = null;
 
@@ -108,7 +108,7 @@ window.repl = binding;
 const themeSelect = element("theme-select", HTMLSelectElement);
 const themeList = themes();
 
-/** @param {import("./wasm.js").Rgb} rgb @param {number} scale @returns {string} */
+/** @param {import("./repl.js").Rgb} rgb @param {number} scale @returns {string} */
 function rgbCss(rgb, scale) {
     const [red, green, blue] = [rgb.r, rgb.g, rgb.b].map((channel) => Math.round(channel * scale));
     return `rgb(${red} ${green} ${blue})`;
@@ -265,7 +265,7 @@ function keyToBytes(event) {
     return encoder.encode(event.key);
 }
 
-/** @param {import("./wasm.js").InputState} state */
+/** @param {import("./repl.js").InputState} state */
 function renderInput(state) {
     replInput.value = state.buffer;
     replInput.selectionStart = state.cursor;

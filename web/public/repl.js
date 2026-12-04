@@ -2,12 +2,15 @@
 // so every call that reaches it is asynchronous and the page stays responsive while a line runs.
 // `stop` ends whatever the compiler is doing by replacing its worker, which starts an empty
 // session; the same replacement follows a crash. A compiled program runs in a worker of its own
-// (see `workers/program.js`), which `stopProgram` ends.
-//
-// The environment's files live here, in a WASI tree the page reads synchronously, and every change
-// is passed on to the compiler's worker, which compiles from its own copy.
+// (see `workers/program.js`), which `stopProgram` ends. The environment's files are the page's own
+// (see `environment.js`), and each change is passed on to the compiler's worker.
 
-import { Wasi } from "./wasi.js";
+import {
+    environmentFs,
+    environmentPathValid,
+    environmentSnapshot,
+    environmentStore,
+} from "./environment.js";
 import { ConnectionQueue } from "./ConnectionQueue.js";
 import * as http from "./http.js";
 
@@ -143,22 +146,8 @@ import * as http from "./http.js";
  * @property {(text: string) => void} [onOutput]
  */
 
-/** @typedef {import("./wasi.js").FsEntry} FsEntry */
-
-/**
- * The environment's files, which `run` compiles and resolves `@import` against. Paths are
- * relative to the environment's root, with `/` between components. A change the page's tree
- * refuses throws why. The compiler's worker applies each change to a copy of its own, and a copy
- * that refuses one is replaced along with its worker (see `Hooks.onRestart`): the fresh worker
- * boots with the page's tree.
- * @typedef {object} Fs
- * @property {() => Array<FsEntry>} list
- * @property {(path: string) => string} read
- * @property {(path: string, data: string) => void} write
- * @property {(path: string) => void} mkdir
- * @property {(path: string) => void} remove
- * @property {(from: string, to: string) => void} rename
- */
+/** @typedef {import("./environment.js").FsEntry} FsEntry */
+/** @typedef {import("./environment.js").Fs} Fs */
 
 /**
  * An RGB color, each channel 0-255.
@@ -182,25 +171,6 @@ import * as http from "./http.js";
  * A reply from the compiler's worker: the operation's value, or the error that stopped it.
  * @typedef {{ ok: true, value: unknown } | { ok: false, error: string }} Reply
  */
-
-/** Where the environment's files live in the page's tree. */
-const ENVIRONMENT_ROOT = "/environment";
-
-/** @param {string} path @returns {string} the page's tree path of the environment's `path`. */
-function environmentPath(path) {
-    return `${ENVIRONMENT_ROOT}/${path}`;
-}
-
-/**
- * Whether `path` names a place in the environment: one or more `/`-separated components, none
- * of them empty, `.` or `..`.
- * @param {string} path
- * @returns {boolean}
- */
-function environmentPathValid(path) {
-    const names = path.split("/");
-    return names.every((name) => name !== "" && name !== "." && name !== "..");
-}
 
 /**
  * What a worker's `error` event reports: an uncaught exception arrives as an `ErrorEvent`, and a
@@ -231,11 +201,7 @@ function workerError(event) {
  */
 export async function loadRepl(hooks = {}) {
     const module = await WebAssembly.compileStreaming(fetch("./zig_repl.wasm"));
-    const encoder = new TextEncoder();
-    const decoder = new TextDecoder();
-
-    const store = new Wasi();
-    store.mkdir(ENVIRONMENT_ROOT);
+    const store = environmentStore();
 
     /** @type {Worker} */
     let worker;
@@ -290,26 +256,6 @@ export async function loadRepl(hooks = {}) {
     }
 
     /**
-     * @returns {[Array<[string, Uint8Array]>, Array<string>]} the environment's files and
-     * directories.
-     */
-    function snapshot() {
-        /** @type {Array<[string, Uint8Array]>} */
-        const files = [];
-        /** @type {Array<string>} */
-        const directories = [];
-        for (const entry of store.list(ENVIRONMENT_ROOT)) {
-            if (entry.kind === "directory") {
-                directories.push(entry.path);
-                continue;
-            }
-            const node = store.lookup(environmentPath(entry.path));
-            if (node !== null && node.type === "file") files.push([entry.path, node.data.slice()]);
-        }
-        return [files, directories];
-    }
-
-    /**
      * Starts a compiler worker and boots it with the environment's files. A crash while it boots
      * fails the boot, since a fresh worker would crash the same way.
      * @returns {Promise<Reply>}
@@ -334,7 +280,7 @@ export async function loadRepl(hooks = {}) {
             worker.terminate();
             failPending(reason);
         });
-        const [files, directories] = snapshot();
+        const [files, directories] = environmentSnapshot(store);
         booting = true;
         try {
             return await request("boot", [module, files, directories]);
@@ -449,54 +395,7 @@ export async function loadRepl(hooks = {}) {
         await restart(`the compiler's copy of the environment failed to ${op}: ${reason}`);
     }
 
-    /**
-     * @param {string} path
-     * @returns {Error} why `path` can't be changed.
-     */
-    function pathInvalid(path) {
-        return new Error(`not a path in the environment: ${path}`);
-    }
-
-    /** @type {Fs} */
-    const fs = {
-        list: () => store.list(ENVIRONMENT_ROOT),
-        read(path) {
-            if (!environmentPathValid(path)) return "";
-            const node = store.lookup(environmentPath(path));
-            return node !== null && node.type === "file" ? decoder.decode(node.data) : "";
-        },
-        write(path, data) {
-            if (!environmentPathValid(path)) throw pathInvalid(path);
-            const bytes = encoder.encode(data);
-            if (!store.write(environmentPath(path), bytes)) {
-                throw new Error(`can't write ${path}: a folder is there or on the way to it`);
-            }
-            void passOn("write", [path, bytes]);
-        },
-        mkdir(path) {
-            if (!environmentPathValid(path)) throw pathInvalid(path);
-            if (!store.mkdir(environmentPath(path))) {
-                throw new Error(`can't create ${path}: something is there or a file is on the way`);
-            }
-            void passOn("mkdir", [path]);
-        },
-        remove(path) {
-            if (!environmentPathValid(path)) throw pathInvalid(path);
-            if (!store.remove(environmentPath(path))) {
-                throw new Error(`can't remove ${path}: nothing is there`);
-            }
-            void passOn("remove", [path]);
-        },
-        rename(from, to) {
-            if (!environmentPathValid(from)) throw pathInvalid(from);
-            if (!environmentPathValid(to)) throw pathInvalid(to);
-            if (!store.rename(environmentPath(from), environmentPath(to))) {
-                const reasons = `nothing is there, something is at ${to}, or ${to} is inside it`;
-                throw new Error(`can't move ${from} to ${to}: ${reasons}`);
-            }
-            void passOn("rename", [from, to]);
-        },
-    };
+    const fs = environmentFs(store, passOn);
 
     /**
      * A connection waiting on the program's response: the bytes the program wrote on it so far,
