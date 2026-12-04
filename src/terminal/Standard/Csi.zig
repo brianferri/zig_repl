@@ -132,9 +132,10 @@ fn scanParams(
             if (scan.in_subparam) {
                 const slot = csi.params_count;
                 if (csi.subparams_count[slot] >= max_subparams_per_param) continue;
-                scan.current_subparam = scan.current_subparam * 10 + digit;
+                scan.current_subparam = scan.current_subparam *| 10 +| digit;
             } else {
-                scan.current_param = scan.current_param * 10 + digit;
+                // ? A parameter too large for the field holds the field's largest value.
+                scan.current_param = scan.current_param *| 10 +| digit;
             }
             continue;
         }

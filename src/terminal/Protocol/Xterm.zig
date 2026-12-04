@@ -1,6 +1,6 @@
 //! xterm keypress interpretation -- the de-facto compatibility baseline for
-//! arrow/function/navigation keys, their Ctrl/Shift forms, and the ASCII/C0
-//! ground-byte mapping. Always registered, since every modern terminal speaks
+//! arrow/function/navigation keys, their Ctrl/Shift forms, and the mapping of
+//! ground characters and C0 controls. Always registered, since every modern terminal speaks
 //! at least this dialect.
 //!
 //! Refs: xterm ctlseqs ("PC-Style" / "VT220-Style Function Keys"); VT100 manual
@@ -12,8 +12,8 @@ const Protocol = @import("../Protocol.zig");
 const Standard = @import("../Standard.zig");
 
 const Event = @import("device").Event;
-const Csi = @import("../standard/Csi.zig");
-const Ss3 = @import("../standard/Ss3.zig");
+const Csi = Standard.Csi;
+const Ss3 = Standard.Ss3;
 
 const Xterm = @This();
 
@@ -47,7 +47,7 @@ fn toResult(maybe: ?Event.Event) Protocol.Result {
 
 fn tryInterpret(token: Standard.Token) ?Event.Event {
     return switch (token) {
-        .ground => |b| interpretGround(b),
+        .ground => |codepoint| interpretGround(codepoint),
         .csi => |csi| interpretCsi(csi),
         .ss3 => |ss3| interpretSs3(ss3),
         .escape_alt => |b| .{ .key_press = .{
@@ -59,8 +59,8 @@ fn tryInterpret(token: Standard.Token) ?Event.Event {
     };
 }
 
-fn interpretGround(b: u8) ?Event.Event {
-    return switch (b) {
+fn interpretGround(codepoint: u21) ?Event.Event {
+    return switch (codepoint) {
         0x00 => .{ .key_press = .{ .codepoint = '@', .modifiers = .{ .ctrl = true } } },
         0x08 => .{ .key_press = .{ .codepoint = Event.key.backspace } },
         0x09 => .{ .key_press = .{ .codepoint = Event.key.tab } },
@@ -72,11 +72,11 @@ fn interpretGround(b: u8) ?Event.Event {
         0x0B...0x0C,
         0x0E...0x1A,
         => .{ .key_press = .{
-            .codepoint = @as(u21, b) + 0x60,
+            .codepoint = codepoint + 0x60,
             .modifiers = .{ .ctrl = true },
         } },
-        // UTF-8 multibyte arrives byte-at-a-time and isn't assembled; unsupported.
-        0x20...0x7E => .{ .key_press = .{ .codepoint = b } },
+        // ? Past ASCII the C1 controls (U+0080..U+009F) aren't keys a keyboard types.
+        0x20...0x7E, 0xA0...0x10FFFF => .{ .key_press = .{ .codepoint = codepoint } },
         else => null,
     };
 }
@@ -109,8 +109,7 @@ fn interpretCsi(csi: Csi.Sequence) ?Event.Event {
             .modifiers = .{ .shift = true },
         } },
         '~' => return interpretCsiTilde(csi.param(0, 0), modifiers),
-        // 'u' finals belong to the progressive-enhancement protocols.
-        'u' => return null,
+        // ? 'u' finals, among others, belong to the progressive-enhancement protocols.
         else => return null,
     }
 }
@@ -167,6 +166,15 @@ fn makePress(cp: u21, modifiers: Event.Modifiers) Event.Event {
 test "xterm: ground 'a' -> press 'a'" {
     const e = tryInterpret(.{ .ground = 'a' }).?;
     try std.testing.expectEqual(@as(u21, 'a'), e.key_press.codepoint);
+}
+
+test "xterm: ground U+00E9 -> press U+00E9" {
+    const e = tryInterpret(.{ .ground = 0xe9 }).?;
+    try std.testing.expectEqual(@as(u21, 0xe9), e.key_press.codepoint);
+}
+
+test "xterm: ground C1 control NOT claimed" {
+    try std.testing.expect(tryInterpret(.{ .ground = 0x85 }) == null);
 }
 
 test "xterm: Ctrl+A (0x01) decodes to 'a' with ctrl modifier" {

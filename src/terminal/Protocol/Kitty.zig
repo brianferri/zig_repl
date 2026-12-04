@@ -3,8 +3,8 @@
 //!   CSI <key>[:<alt1>:<alt2>][;<modifiers>[:<event_type>]][;<text_codepoint>]u
 //!
 //! Setup pushes flag 1 ("disambiguate escape codes") -- the minimum for
-//! Shift+Enter / Ctrl+Tab; teardown pops it. The event-report flag (0b10000) is
-//! deliberately not requested, to keep the editor loop simple.
+//! Shift+Enter / Ctrl+Tab; teardown pops it. The event-report flag (0b10000)
+//! stays off, which lets the editor loop stay simple.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -12,7 +12,7 @@ const Protocol = @import("../Protocol.zig");
 const Standard = @import("../Standard.zig");
 
 const Event = @import("device").Event;
-const Csi = @import("../standard/Csi.zig");
+const Csi = @import("../Standard.zig").Csi;
 
 const Kitty = @This();
 

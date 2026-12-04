@@ -1,10 +1,17 @@
 //! Per-standard escape-sequence parser interface. Each ECMA-48 / VT100 / xterm
-//! wire form (CSI, SS3, OSC, ...) lives under `standard/`; `Parser` dispatches
+//! wire form (CSI, SS3, OSC, ...) lives under `Standard/`; `Parser` dispatches
 //! on the byte after ESC. Stateless, so a plain `(introducer, name, parse)` struct.
 
 const std = @import("std");
 
 const Standard = @This();
+
+pub const Csi = @import("Standard/Csi.zig");
+pub const Ss2 = @import("Standard/Ss2.zig");
+pub const Ss3 = @import("Standard/Ss3.zig");
+pub const Osc = @import("Standard/Osc.zig");
+pub const St = @import("Standard/St.zig");
+pub const StringCommand = @import("Standard/StringCommand.zig");
 
 /// Byte after `ESC` that selects this standard (CSI=`[`, SS3=`O`, OSC=`]`, ...).
 introducer: u8,
@@ -35,15 +42,25 @@ pub fn scanStringTerminated(input: []const u8) ?struct { payload_end: u32, consu
 /// Classified escape sequence emitted by `Parser`; each protocol decides how to
 /// interpret it into a high-level `Event`.
 pub const Token = union(enum) {
-    /// Printable or C0 control other than ESC, passed through unchanged so
-    /// protocols decide whether e.g. 0x03 is "Ctrl+C" or "ETX byte".
-    ground: u8,
+    /// The codepoint of a character other than ESC: a printable or C0 control passed through
+    /// unchanged so protocols decide whether e.g. 0x03 is "Ctrl+C" or "ETX byte", or a decoded
+    /// UTF-8 sequence, U+FFFD when it is malformed.
+    ground: u21,
     /// `ESC` then a printable byte; conventionally Alt+<char>, meaning unbound.
     escape_alt: u8,
-    csi: @import("standard/Csi.zig").Sequence,
-    ss3: @import("standard/Ss3.zig").Sequence,
+    csi: Csi.Sequence,
+    ss3: Ss3.Sequence,
     /// `ESC ] ... ST` payload, verbatim.
     osc: []const u8,
-    /// Lone ESC press (no follow-on byte within the parser's window).
+    /// Lone ESC press: another byte didn't follow it within the parser's window.
     bare_escape,
 };
+
+test {
+    _ = Csi;
+    _ = Ss2;
+    _ = Ss3;
+    _ = Osc;
+    _ = St;
+    _ = StringCommand;
+}

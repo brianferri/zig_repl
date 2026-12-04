@@ -9,6 +9,11 @@ const Event = @import("device").Event.Event;
 
 const Protocol = @This();
 
+pub const Xterm = @import("Protocol/Xterm.zig");
+pub const ModifyOtherKeys = @import("Protocol/ModifyOtherKeys.zig");
+pub const Kitty = @import("Protocol/Kitty.zig");
+pub const BracketedPaste = @import("Protocol/BracketedPaste.zig");
+
 name: []const u8,
 /// Empty means always supported (no query needed).
 query_sequence: []const u8,
@@ -17,7 +22,7 @@ teardown_sequence: []const u8,
 vtable: *const VTable,
 
 /// The `consumed` arm is what stateful protocols (bracketed paste) need: the
-/// dispatcher keeps pulling tokens silently instead of falling through.
+/// dispatcher goes on pulling tokens silently.
 pub const Result = union(enum) {
     /// Unrecognised token shape; the dispatcher tries the next protocol.
     not_mine,
@@ -39,6 +44,19 @@ pub fn tryInterpret(p: *Protocol, token: Token) Result {
     return p.vtable.tryInterpret(p, token);
 }
 
+/// The event the first of `protocols` to claim `token` makes of it, in priority order, or null
+/// when none claims it or the one that does holds it mid-accumulation.
+pub fn interpret(protocols: []const *Protocol, token: Token) ?Event {
+    for (protocols) |p| {
+        switch (tryInterpret(p, token)) {
+            .not_mine => continue,
+            .consumed => return null,
+            .event => |event| return event,
+        }
+    }
+    return null;
+}
+
 pub fn detectSupport(p: *const Protocol, response: []const u8) bool {
     return p.vtable.detectSupport(p, response);
 }
@@ -46,4 +64,11 @@ pub fn detectSupport(p: *const Protocol, response: []const u8) bool {
 /// Default `detectSupport` for probe-less protocols.
 pub fn alwaysSupported(_: *const Protocol, _: []const u8) bool {
     return true;
+}
+
+test {
+    _ = Xterm;
+    _ = ModifyOtherKeys;
+    _ = Kitty;
+    _ = BracketedPaste;
 }

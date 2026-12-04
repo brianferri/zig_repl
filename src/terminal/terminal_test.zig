@@ -6,31 +6,43 @@ const testing = std.testing;
 const Event = @import("device").Event;
 const Parser = @import("Parser.zig");
 const Protocol = @import("Protocol.zig");
+const Terminal = @import("Terminal.zig");
 
-const Kitty = @import("protocol/Kitty.zig");
-const Xterm = @import("protocol/Xterm.zig");
-const ModifyOtherKeys = @import("protocol/ModifyOtherKeys.zig");
-const BracketedPaste = @import("protocol/BracketedPaste.zig");
+const Kitty = Protocol.Kitty;
+const Xterm = Protocol.Xterm;
+const ModifyOtherKeys = Protocol.ModifyOtherKeys;
+const BracketedPaste = Protocol.BracketedPaste;
 
 fn dispatch(bytes: []const u8, protocols: []const *Protocol) ?Event.Event {
     var remaining = bytes;
     while (remaining.len > 0) {
         const r = Parser.parse(remaining);
-        if (r.token == null) return null;
-        for (protocols) |p| {
-            switch (Protocol.tryInterpret(p, r.token.?)) {
-                .not_mine => continue,
-                .consumed => break,
-                .event => |e| return e,
-            }
-        }
+        if (r.consumed == 0) return null;
         remaining = remaining[r.consumed..];
+        const token = r.token orelse continue;
+        if (Protocol.interpret(protocols, token)) |event| return event;
+    }
+    return null;
+}
+
+/// The first event `bytes` make through the step a terminal reads input with, where
+/// `bracketed_paste` is the paste protocol among `protocols`.
+fn dispatchPaste(
+    bytes: []const u8,
+    bracketed_paste: *BracketedPaste,
+    protocols: []const *Protocol,
+) ?Event.Event {
+    var remaining = bytes;
+    while (remaining.len > 0) {
+        const next = Terminal.interpretNext(protocols, bracketed_paste, remaining);
+        if (next.consumed == 0) return null;
+        remaining = remaining[next.consumed..];
+        if (next.event) |event| return event;
     }
     return null;
 }
 
 const kitty_first = [_]*Protocol{
-    BracketedPaste.protocol(),
     Kitty.protocol(),
     ModifyOtherKeys.protocol(),
     Xterm.protocol(),
@@ -100,19 +112,38 @@ test "SS3 arrow up dispatches via Xterm" {
 }
 
 test "bracketed paste of 'hi' emits one paste event" {
-    BracketedPaste.instance = .{};
-    const protocols = [_]*Protocol{ BracketedPaste.protocol(), Xterm.protocol() };
-    const e = dispatch("\x1b[200~hi\x1b[201~", &protocols).?;
+    var paste: BracketedPaste = try .init(testing.allocator, 64);
+    defer paste.deinit(testing.allocator);
+    const protocols = [_]*Protocol{ paste.protocol(), Xterm.protocol() };
+    const e = dispatchPaste("\x1b[200~hi\x1b[201~", &paste, &protocols).?;
     try testing.expect(e == .paste);
     try testing.expectEqualStrings("hi", e.paste);
 }
 
 test "pasted CSI sequence survives as literal bytes" {
-    BracketedPaste.instance = .{};
-    const protocols = [_]*Protocol{ BracketedPaste.protocol(), Xterm.protocol() };
-    const e = dispatch("\x1b[200~\x1b[1;5A\x1b[201~", &protocols).?;
+    var paste: BracketedPaste = try .init(testing.allocator, 64);
+    defer paste.deinit(testing.allocator);
+    const protocols = [_]*Protocol{ paste.protocol(), Xterm.protocol() };
+    const e = dispatchPaste("\x1b[200~\x1b[1;5A\x1b[201~", &paste, &protocols).?;
     try testing.expect(e == .paste);
     try testing.expectEqualStrings("\x1b[1;5A", e.paste);
+}
+
+test "an unterminated pasted OSC doesn't swallow the end of the paste" {
+    var paste: BracketedPaste = try .init(testing.allocator, 64);
+    defer paste.deinit(testing.allocator);
+    const protocols = [_]*Protocol{ paste.protocol(), Xterm.protocol() };
+    const e = dispatchPaste("\x1b[200~\x1b]0;x\x1b[201~", &paste, &protocols).?;
+    try testing.expectEqualStrings("\x1b]0;x", e.paste);
+}
+
+test "keys after a paste reach the keypress protocols" {
+    var paste: BracketedPaste = try .init(testing.allocator, 64);
+    defer paste.deinit(testing.allocator);
+    const protocols = [_]*Protocol{ paste.protocol(), Xterm.protocol() };
+    _ = dispatchPaste("\x1b[200~hi\x1b[201~", &paste, &protocols).?;
+    const e = dispatchPaste("\x1b[A", &paste, &protocols).?;
+    try testing.expectEqual(Event.key.up, e.key_press.codepoint);
 }
 
 test "ground byte 0x01 is Ctrl+A" {
@@ -122,14 +153,14 @@ test "ground byte 0x01 is Ctrl+A" {
     try testing.expect(e.key_press.modifiers.ctrl);
 }
 
-test "CR maps to Enter without modifiers" {
+test "CR maps to unmodified Enter" {
     const e = dispatch("\r", &xterm_only).?;
     try testing.expect(e == .key_press);
     try testing.expectEqual(Event.key.enter, e.key_press.codepoint);
     try testing.expect(!e.key_press.modifiers.ctrl);
 }
 
-test "LF maps to Enter without modifiers" {
+test "LF maps to unmodified Enter" {
     const e = dispatch("\n", &xterm_only).?;
     try testing.expect(e == .key_press);
     try testing.expectEqual(Event.key.enter, e.key_press.codepoint);

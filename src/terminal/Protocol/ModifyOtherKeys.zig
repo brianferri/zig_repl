@@ -10,7 +10,7 @@ const Protocol = @import("../Protocol.zig");
 const Standard = @import("../Standard.zig");
 
 const Event = @import("device").Event;
-const Csi = @import("../standard/Csi.zig");
+const Csi = @import("../Standard.zig").Csi;
 
 const ModifyOtherKeys = @This();
 
