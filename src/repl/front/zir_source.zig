@@ -1,7 +1,7 @@
 //! The source span a ZIR instruction came from, read from the data its tag carries (see
 //! `Zir.Inst.Tag.data_tags`): a node or token offset from its declaration, the line and column of
 //! a `dbg_stmt`, or, for an extended instruction, the node its opcode documents (see
-//! `Zir.Inst.Extended`). An instruction whose data doesn't hold a position, such as an integer
+//! `Zir.Inst.Extended`). An instruction whose data doesn't contain a position, such as an integer
 //! literal or a type declaration, returns null.
 
 const std = @import("std");
@@ -143,7 +143,7 @@ fn extendedSpan(
             zir.extraData(Inst.ReifyFn, extended.operand).data.node,
         ),
 
-        // ? Type declarations and `@src` record only a line, and the rest don't hold a position.
+        // ? Type declarations and `@src` record only a line, and the rest don't contain a position.
         .struct_decl,
         .enum_decl,
         .union_decl,

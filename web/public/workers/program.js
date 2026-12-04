@@ -31,7 +31,7 @@ scope.addEventListener("message", async (event) => {
     const connectionQueue = queueMemory === null ? null : new ConnectionQueue(queueMemory);
     /**
      * The connections taken from the queue and not accepted yet, by the port they were sent to,
-     * and how many each port may hold. A port is here while the program listens on it.
+     * and how many each port may queue. A port is here while the program listens on it.
      * @type {Map<number, { connections: Array<import("../Wasi.js").Connection>, max: number }>}
      */
     const backlogs = new Map();

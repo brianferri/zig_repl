@@ -55,8 +55,8 @@ pub const Hooks = struct {
 };
 
 /// Compiles `source` for `target_query` and emits the binary to `out_path`, with `hooks` reading
-/// what the compiler produces. The source may import the `repl` module, as a session's lines do
-/// (see `InputShape.ExpressionSource`). The analysis errors, if any, are rendered to `diag`; on
+/// what the compiler produces. The source may import the `repl` module (see
+/// `InputShape.ExpressionSource`). The analysis errors, if any, are rendered to `diag`; on
 /// success the caller reads `out_path` from the filesystem.
 pub fn compile(
     gpa: std.mem.Allocator,

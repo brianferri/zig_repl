@@ -9,9 +9,9 @@ const Csi = @import("Standard.zig").Csi;
 
 pub const response_buffer_bytes: u32 = 512;
 
-/// The terminal's replies, in `buffer`, which holds at least `response_buffer_bytes`. A reply
-/// without the DA1 sentinel is final once the terminal stays silent, as some terminals answer
-/// capability queries but not DA1.
+/// The terminal's replies, in `buffer`, which has room for at least `response_buffer_bytes`. A
+/// reply that doesn't end in the DA1 sentinel is final once the terminal stays silent: some
+/// terminals reply to capability queries and ignore DA1.
 pub fn run(
     comptime Backend: type,
     backend: *Backend,

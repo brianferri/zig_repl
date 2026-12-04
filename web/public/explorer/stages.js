@@ -84,7 +84,7 @@ export function spanBounds(key) {
 /**
  * @param {Map<string, number>} colors
  * @param {number} offset
- * @returns {string | null} the narrowest colored span holding `offset`.
+ * @returns {string | null} the narrowest colored span containing `offset`.
  */
 export function innermostSpan(colors, offset) {
     let best = null;

@@ -1,5 +1,5 @@
-//! `:dump <expr>` -- the input as the compiler parses and lowers it: its wrapped source, its AST
-//! declarations and its ZIR listing. The input is lowered after the session's declarations, as
+//! `:dump <expr>` -- the compiler's parse and lowering of the input: its wrapped source, its AST
+//! declarations and its ZIR listing. The input is lowered after the session's declarations, where
 //! the session evaluates it, so the names it uses resolve; the listing shows the input alone.
 
 const std = @import("std");
@@ -157,7 +157,7 @@ fn dumpZir(
     // ? ZIR with errors stops before this (see `dump`), so lowering succeeded.
     assert(!zir.loweringFailed());
 
-    // ? Each of the input's declarations as `zig ast-check -t` writes it.
+    // ? Each of the input's declarations in the format of `zig ast-check -t`.
     for (zir.typeDecls(.main_struct_inst)) |decl_inst| {
         const node = zir.instructions.items(.data)[@backingInt(decl_inst)].declaration.src_node;
         if (tree.nodeToSpan(node).start < input_start) continue;

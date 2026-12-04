@@ -100,16 +100,17 @@ test "compliance: wrap, saturating, shift, and bitwise arithmetic" {
         },
         .{ .src = &.{"-%@as(i8, 5)"}, .want = compliance.want(-%@as(i8, 5)) },
         // ! `zirNegateWrap` accepts a float operand, then forms the zero it subtracts from with
-        // `intValue` on the float scalar type, which holds for integers only and traps in a
+        // `intValue` on the float scalar type, which is valid for integers only and traps in a
         // Debug-built compiler. A release-built compiler elides the check and rejects the float
-        // downstream (see .claude/reports). This engine embeds the compiler in Debug, so the line
-        // crashes; skipped until the pin carries a fix.
+        // downstream. This engine embeds the compiler in Debug, so the line crashes; skipped until
+        // the pin carries a fix.
         .{ .src = &.{"-%@as(f32, 1.0)"}, .reject = true, .skip = true },
     });
 }
 
-// Saturating shift `<<|` requires integer operands like `<<`, but carries no `typeof_log2_int_type`
-// coercion to enforce it, so both operands are validated directly -- a float operand is rejected.
+// Saturating shift `<<|` requires integer operands like `<<`, but it doesn't have the
+// `typeof_log2_int_type` coercion that enforces it, so both operands are validated directly -- a
+// float operand is rejected.
 test "compliance: saturating shift requires integer operands" {
     try compliance.check(a, &.{
         .{ .src = &.{"@as(u8, 5) <<| 2"}, .want = compliance.want(@as(u8, 5) <<| 2) },
@@ -313,8 +314,8 @@ test "compliance: @mulAdd fuses multiply-add" {
         },
         // ! `zirMulAdd` guards the second multiplicand and the addend for `undefined`, and leaves
         // the first unguarded, so an undefined first multiplicand reaches `Value.toFloat`, which
-        // holds for a defined float only and traps in a Debug-built compiler. A release-built
-        // compiler elides the check (see .claude/reports). This engine embeds the compiler in
+        // is valid for a defined float only and traps in a Debug-built compiler. A release-built
+        // compiler elides the check. This engine embeds the compiler in
         // Debug, so the line crashes; skipped until the pin carries a fix.
         .{
             .src = &.{"@TypeOf(@mulAdd(f64, undefined, 3.0, 4.0)) == f64"},

@@ -1,6 +1,6 @@
 //! Standalone ST (String Terminator) consumer, `ESC \` (ECMA-48 sec 5.5).
-//! Registered so a stray ST outside any string-command body is consumed cleanly
-//! instead of mis-dispatching as `escape_alt('\\')`. Emits no token.
+//! Registered so a stray ST outside any string-command body is consumed cleanly and
+//! doesn't yield a token.
 
 const std = @import("std");
 const assert = std.debug.assert;

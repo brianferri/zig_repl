@@ -34,7 +34,7 @@ pub const frames_max = 256;
 
 /// The source of each instruction analysis appended, from `air_origins`. An instruction takes the
 /// innermost ZIR instruction with a position in `file`, or in any file when `file` is null. One
-/// from another file, as in an inlined call into std, or one that lacks a position takes the
+/// from another file, such as an inlined call into std, or one that lacks a position takes the
 /// instruction its body belongs to. An `arg` names its parameter directly.
 pub fn airSources(
     arena: Allocator,

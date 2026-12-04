@@ -56,8 +56,7 @@ pub const EnvironmentBlocks = struct {
 };
 
 /// The program's descriptor for the REPL's working directory, which the process parameters name
-/// as the current directory (see `addPreopens`), so relative paths resolve as they do for the
-/// REPL.
+/// as the current directory (see `addPreopens`), so relative paths resolve against it.
 const current_directory_descriptor = 3;
 
 /// Returns the address of the environment block `source` reads, building the blocks on the first

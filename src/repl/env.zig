@@ -15,7 +15,7 @@ const native_os = builtin.target.os.tag;
 
 /// Whether the compiler's per-thread id table exists. The table is process-global: one serves the
 /// eval session and every codegen compile in the process, so it is allocated once, from the
-/// process-lifetime allocator, and lives as long as the process does.
+/// process-lifetime allocator, and lives until the process exits.
 var id_table_allocated: bool = false;
 
 /// The process-lifetime allocator for the target, chosen as the compiler's own `main` chooses its
@@ -57,8 +57,8 @@ pub const Environment = struct {
         }
     }
 
-    /// The threads a compilation runs on, as the command line counts them when `-j` isn't given
-    /// (see `main.buildOutputType`): one per CPU, and at most as many as there are thread ids for.
+    /// The threads a compilation runs on when `-j` isn't given (see `main.buildOutputType`): one
+    /// per CPU, and at most as many as there are thread ids for.
     pub fn threadLimit() usize {
         return @min(
             @max(std.Thread.getCpuCount() catch 1, 1),
@@ -66,9 +66,9 @@ pub const Environment = struct {
         );
     }
 
-    /// Prepares the compiler's analysis and codegen concurrency as the command line does (see
-    /// `main.setThreadLimit`): bounds this environment's threads to `thread_limit` in total, and
-    /// brings up the process-global thread-id table the first time.
+    /// Prepares the compiler's analysis and codegen concurrency (see `main.setThreadLimit`):
+    /// bounds this environment's threads to `thread_limit` in total, and brings up the
+    /// process-global thread-id table the first time.
     pub fn prepareThreads(self: *Environment, thread_limit: usize) !void {
         std.debug.assert(thread_limit >= 1);
         // ? The calling thread is one of them, and analysis and the linker run concurrently, so
@@ -88,7 +88,7 @@ pub const Environment = struct {
         return environ_map;
     }
 
-    /// Resolves `target_query` as the command line does (see `main.createModule`).
+    /// Resolves `target_query` (see `main.createModule`).
     pub fn resolveTarget(
         self: *Environment,
         arena: std.mem.Allocator,
@@ -104,8 +104,7 @@ pub const Environment = struct {
 
     /// Writes the prelude to a directory named `repl_module_name` in `source_dir`, a directory
     /// relative to the global cache directory, and adds it to `root_mod`'s dependencies under that
-    /// name. The module inherits the root module's options, as `main.createModule` creates a
-    /// dependency.
+    /// name. The module inherits the root module's options (see `main.createModule`).
     pub fn addReplModule(
         self: *Environment,
         arena: std.mem.Allocator,

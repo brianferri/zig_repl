@@ -135,10 +135,9 @@ pub fn reset(self: *Session) !void {
 }
 
 /// Evaluates `expr` and returns its value. The line runs as a function body, where the compiler
-/// computes every comptime-known part as it does in any function, and the rest runs on the
-/// interpreter (see `evalRuntime` and `InputShape.ExpressionSource`). Earlier declarations stay in
-/// scope, so `expr` may reference them; the update analyzes the body and every function it calls,
-/// and reports their errors as it does for any source file.
+/// computes every comptime-known part, and the rest runs on the interpreter (see `evalRuntime`
+/// and `InputShape.ExpressionSource`). Earlier declarations stay in scope, so `expr` may reference
+/// them; the update analyzes the body and every function it calls, and reports their errors.
 pub fn evalExpr(self: *Session, expr: []const u8, diag: *std.Io.Writer) !Value {
     assert(expr.len > 0);
     try self.ensureLineFree(diag);
@@ -328,8 +327,8 @@ fn standUp(self: *Session, zig_lib: []const u8, cache_dir: []const u8) !void {
             // ? The interpreter stores the program's debug information (see `interp.debug`), so
             // std sees an unstripped program and prints stack traces.
             .strip = false,
-            // ? The interpreter runs the program, which Valgrind doesn't, so the program is built
-            // as `-fno-valgrind` builds one.
+            // ? The interpreter runs the program, which Valgrind doesn't, so the program
+            // is built with `-fno-valgrind`.
             .valgrind = false,
         },
         .global = config,

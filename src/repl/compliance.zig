@@ -1,7 +1,7 @@
 //! Validates REPL evaluation against the same expression evaluated by the build's own zig compiler.
-//! The REPL renders a value as `@compileLog` prints it. A case's `want` is the rendering
+//! The REPL renders a value in `@compileLog`'s format. A case's `want` is the rendering
 //! `comptimePrint` gives the value the real compiler folds, which is ground truth with no
-//! hand-maintained results wherever the two printers agree; where they differ, `rendered` holds the
+//! hand-maintained results wherever the two printers agree; where they differ, `rendered` is the
 //! text `@compileLog` prints for the line, read from the build's compiler. The suite is data: a
 //! table of source lines and their expected rendering, replayed against a fresh session per case.
 
@@ -11,7 +11,7 @@ const Session = @import("Session.zig");
 const render = @import("render/Value.zig");
 const build_options = @import("build_options");
 
-/// One source program and the rendering its final line must produce. `src` holds the lines in
+/// One source program and the rendering its final line must produce. `src` is the lines in
 /// order: every line but the last binds a declaration, and the last is the expression under test.
 pub const Case = struct {
     src: []const []const u8,
@@ -19,9 +19,9 @@ pub const Case = struct {
     /// one of `want` or `rendered`.
     want: ?[]const u8 = null,
     /// A literal expected rendering: the value `@compileLog` prints for the line where it differs
-    /// from `want`, or a value zig has no comparable comptime form for (build-specific names).
+    /// from `want`, or a build-specific name, which doesn't have a comparable comptime form.
     rendered: ?[]const u8 = null,
-    /// The final line must fail to evaluate instead of producing a value.
+    /// The final line must fail to evaluate.
     reject: bool = false,
     /// Excluded from the run. The preceding comment gives the reason: a deliberate divergence that
     /// zig itself accepts, or a toolchain defect the pinned compiler carries.
@@ -132,8 +132,8 @@ fn normalized(gpa: std.mem.Allocator, text: []const u8) ![]u8 {
 /// Evaluates every line against a fresh session -- earlier lines bind declarations, the last yields
 /// the value under test -- and returns its rendering. A rejected final line surfaces as
 /// `error.AnalysisFailed`, with the compiler's diagnostic in `diag`. An earlier line the session
-/// rejects, as a case that checks a failed line's rollback has, sets `setup_failed`, and the lines
-/// after it still run.
+/// rejects, such as in a case that checks a failed line's rollback, sets `setup_failed`, and the
+/// lines after it still run.
 fn replRun(
     gpa: std.mem.Allocator,
     src: []const []const u8,

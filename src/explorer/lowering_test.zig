@@ -95,7 +95,7 @@ test "ties each instruction to the one it came from, down to the source" {
     try testing.expectEqualStrings("a", spanText(add_source, arg.span));
 }
 
-test "prints an instruction that lowers to nothing as the backend's printer does" {
+test "prints an instruction that lowers to nothing with the backend's printer" {
     var env = Environment.init(testing.allocator);
     defer env.deinit();
     var recorded = try lower(&env, add_source);

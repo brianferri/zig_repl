@@ -1,5 +1,5 @@
 // HTTP/1.1 messages as bytes, for the bridge between the browser's requests and a program's
-// connections: a request is written the way a client sends it, and the program's reply is parsed
+// connections: a request is written in the bytes a client sends, and the program's reply is parsed
 // back into status, headers and body.
 //
 // @see https://www.rfc-editor.org/rfc/rfc9112
@@ -14,7 +14,7 @@
  */
 
 /**
- * A response as the service worker returns it to the browser.
+ * A response the service worker returns to the browser.
  * @typedef {object} HttpResponse
  * @property {number} status
  * @property {string} statusText

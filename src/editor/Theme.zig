@@ -70,7 +70,7 @@ pub const Color = struct {
     }
 
     /// Write `text` wrapped in this color at `level`. At `.none` this is
-    /// exactly `text`, so piped output carries no escapes.
+    /// exactly `text`, so piped output doesn't contain escapes.
     pub fn write(color: Color, writer: *std.Io.Writer, text: []const u8, level: ColorLevel) !void {
         assert(@intFromPtr(writer) != 0);
         const sequence = color.escape(level);

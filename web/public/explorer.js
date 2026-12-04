@@ -118,7 +118,7 @@ export function startExplorer(binding) {
     /** @type {Pick | null} */
     let pick = null;
 
-    // ? These hold the current render, which the pick is applied to.
+    // ? These store the current render, which the pick is applied to.
     /** @type {Stages} */
     let stages = buildStages(null, [], false);
     /** @type {Map<string, Array<string>>} */
@@ -199,7 +199,7 @@ export function startExplorer(binding) {
             return explanationStage(STAGE_TITLES[stage], texts);
         }));
 
-        // ? The target names its architecture first, as in `x86_64-linux`.
+        // ? The target names its architecture first (`x86_64-linux`).
         const arch = lowerArch.value.split("-")[0];
         /** @type {Map<string, [string, string]>} */
         const named = new Map();
@@ -275,8 +275,8 @@ export function startExplorer(binding) {
         applyPick();
     }
 
-    // ? Clicking in the editor picks the innermost colored span holding the caret. The caret stays
-    // where it was clicked, so picking composes with editing.
+    // ? Clicking in the editor picks the innermost colored span containing the caret. The caret
+    // stays where it was clicked, so picking composes with editing.
     editor.addEventListener("click", () => {
         const span = innermostSpan(stages.colors, editor.selectionStart - sourceBase);
         setPick(span === null ? null : { starts: nodesAt(stages.nodes, span), span });

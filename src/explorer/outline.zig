@@ -2,7 +2,7 @@
 //! `{ source, ast, zir }`. Each AST node and each ZIR instruction with a position carries its
 //! source byte range (see `zir_source`), so the explorer binds a hovered node to the text it spans.
 //!
-//! The snippet is parsed and lowered as `Prepared` lays it out. A container parse accepts a
+//! The snippet is parsed and lowered in the layout `Prepared` gives it. A container parse accepts a
 //! declaration directly; an expression is wrapped in a declaration first, and its spans are
 //! translated back to the original snippet so the byte ranges address the user's text.
 //! Declarations followed by an expression are lowered together, the declarations as written and the
@@ -90,7 +90,7 @@ pub fn prepare(gpa: std.mem.Allocator, snippet: []const u8) !Prepared {
 }
 
 /// The source of `decls`, at `decls_at` in the snippet, followed on a line of its own by the
-/// expression `expr`, at `expr_at`, written as the session writes an expression line.
+/// expression `expr`, at `expr_at`, in the form of a session's expression line.
 fn prepareExpression(
     gpa: std.mem.Allocator,
     decls: []const u8,
@@ -189,7 +189,7 @@ fn emitZir(gpa: std.mem.Allocator, json: *Json, tree: *const Ast, zir: Zir, view
     for (bases, tags, 0..) |base_found, tag, index| {
         const inst: Zir.Inst.Index = @fromBackingInt(@intCast(index));
         // ? An instruction the printer doesn't reach isn't in any body, so it doesn't have a span;
-        // the printer writes it without source positions, whatever its base.
+        // the printer omits its source positions, whatever its base.
         const base = base_found orelse .root;
         text.clearRetainingCapacity();
         try renderInstruction(gpa, zir, inst, base, &text.writer);
@@ -424,7 +424,7 @@ test "an expression's outline roots at its operator and binds its ZIR to it by s
     try expectSameSpan(root, zirFind(outline.zir, "sub").?);
 }
 
-test "the syntax tree holds every node, nested by the spans that contain them" {
+test "the syntax tree contains every node, nested by the spans that contain them" {
     const snippet =
         \\fn f(n: u32) u32 {
         \\    var i: u32 = 0;

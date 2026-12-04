@@ -111,8 +111,8 @@ test "compliance: function calls resolve same-input and cross-line" {
 }
 
 test "compliance: a call resolves a fn-pointer field, binding no receiver" {
-    // ? `x.f(args)` where `f` holds a callable calls the field,
-    // the mechanism std's `Io` dispatches through.
+    // ? `x.f(args)` where `f` is a callable field calls the field, the mechanism
+    // std's `Io` dispatches through.
     try compliance.check(a, &.{
         .{
             .src = &.{
@@ -315,7 +315,7 @@ test "compliance: a later arg's result type resolves from an earlier comptime pa
             .want = compliance.want(std.math.IntFittingRange(0, 48)),
         },
         // ? Reflecting a runtime param's type (@sizeOf of @TypeOf) yields a comptime-known
-        // comptime_int, so it peers with a concrete int instead of reading as runtime.
+        // comptime_int, so it peers with a concrete int.
         .{
             .src = &.{
                 \\blk: {

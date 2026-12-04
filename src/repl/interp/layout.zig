@@ -1,5 +1,5 @@
 //! Compiler values and the bytes memory stores them as, in the layout the backend gives them (see
-//! `codegen.generateSymbol`), so interpreted code reads and writes memory as compiled code does.
+//! `codegen.generateSymbol`), so interpreted code and compiled code see the same bytes.
 //!
 //! The compiler writes and reads each scalar and each type of well-defined layout
 //! (`Value.writeToMemory`, `Value.readIntFromMemory`, `Value.readFromPackedMemory`). This file
@@ -236,8 +236,7 @@ pub fn readPointer(context: Context, bytes: Bytes, offset: u64) Error!Memory.Poi
 }
 
 /// The pointer a compiler pointer constant stands for: its base's allocation (see
-/// `namedAllocation`) and the address its derivation reaches, as the backend lowers a pointer
-/// constant (see `codegen.lowerPtr`).
+/// `namedAllocation`) and the address its derivation reaches (see `codegen.lowerPtr`).
 pub fn pointerOf(context: Context, ptr_value: Value) Error!Memory.Pointer {
     const zcu = context.pt.zcu;
     const ip = &zcu.intern_pool;
@@ -291,8 +290,8 @@ pub fn pointerOf(context: Context, ptr_value: Value) Error!Memory.Pointer {
             // into a comptime allocation.
             .comptime_alloc => return error.MalformedAir,
         };
-        // ? An architecture may address functions apart from memory, as wasm's function table does
-        // (see `arch.Architecture.functionAddress`).
+        // ? An architecture may address functions apart from memory, such as through wasm's
+        // function table (see `arch.Architecture.functionAddress`).
         if (arch.current.functionAddress) |functionAddress| if (named == .nav) {
             if (try navFunction(context.pt, named.nav)) |func| {
                 const address = try functionAddress(context.memory, func);
@@ -500,8 +499,8 @@ pub fn read(
         .@"union" => if (ty.containerLayout(zcu) != .@"bitpack") {
             const layout = ty.unionGetLayout(zcu);
             if (layout.tag_size == 0) {
-                // * A union without a runtime tag reads back as its backing bytes, as
-                // `Sema.reinterpret` reads an extern union.
+                // * A union that doesn't have a runtime tag reads back as its backing bytes (see
+                // `Sema.reinterpret` on an extern union).
                 const backing_ty = try ty.externUnionBackingType(pt);
                 const backing = try read(context, promoted, backing_ty, bytes, offset);
                 const un: InternPool.Key.Union =
@@ -627,7 +626,7 @@ pub fn errorName(pt: PerThread, error_value: u64) ?InternPool.NullTerminatedStri
     return names[@intCast(error_value - 1)];
 }
 
-/// How many errors the compilation has named, as `Sema.zirErrorFromInt` counts them.
+/// How many errors the compilation has named (see `Sema.zirErrorFromInt`).
 pub fn errorCount(pt: PerThread) u64 {
     const mutate = &pt.zcu.intern_pool.global_error_set.mutate;
     mutate.map.mutex.lockUncancelable(pt.zcu.comp.io);

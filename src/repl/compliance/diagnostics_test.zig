@@ -39,7 +39,7 @@ test "compliance: diagnostics match the compiler's wording" {
     try compliance.expectDiagnostic(a, &.{"var @\"\\m\";"}, "invalid escape character");
 }
 
-test "compliance: comments read as they do in a source file" {
+test "compliance: comments in a line read the same as in a source file" {
     try compliance.check(a, &.{
         .{
             .src = &.{ "/// The answer, less one.\nconst x = 41;", "x + 1" },

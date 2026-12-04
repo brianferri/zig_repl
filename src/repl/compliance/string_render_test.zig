@@ -3,7 +3,7 @@ const compliance = @import("../compliance.zig");
 
 const a = std.testing.allocator;
 
-// A `u8` array or slice renders as `@compileLog` prints it: a quoted, escaped string, with a
+// A `u8` array or slice renders in `@compileLog`'s format: a quoted, escaped string, with a
 // slice's `[0..len]` range, where `{any}` prints a byte list -- hence `.rendered`.
 test "compliance: u8 arrays and slices render as strings" {
     try compliance.check(a, &.{
@@ -17,7 +17,7 @@ test "compliance: u8 arrays and slices render as strings" {
         .{ .src = &.{ "const s: []const u8 = \"hello\";", "s" }, .rendered = "\"hello\"[0..5]" },
         .{ .src = &.{ "const z: [:0]const u8 = \"zt\";", "z" }, .rendered = "\"zt\"[0..2]" },
         .{ .src = &.{"@as([]const u8, \"abc\")"}, .rendered = "\"abc\"[0..3]" },
-        // ? A non-`u8` array is untouched: still a positional list, so `.want` holds.
+        // ? A non-`u8` array is untouched: still a positional list, so `.want` matches.
         .{ .src = &.{ "const n = [_]u32{ 1, 2 };", "n" }, .want = compliance.want([_]u32{ 1, 2 }) },
         // ? A single byte is a scalar `u8`, not an array -- an integer, not a string.
         .{ .src = &.{"@as(u8, 65)"}, .want = compliance.want(@as(u8, 65)) },

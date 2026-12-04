@@ -1,7 +1,7 @@
 //! Linux system calls as the interpreter services them (see `os`). Each function takes a call's
 //! arguments as the kernel receives them, as words, and returns the word the kernel returns: a
 //! result, or an error number negated (see `std.os.linux.E`). A call the interpreter can't serve
-//! the way the kernel does fails with `error.Unsupported`.
+//! faithfully fails with `error.Unsupported`.
 //!
 //! The architecture's file reads the system call instruction (see `arch_bits`), as std's issues it
 //! (see `std.os.linux.x86_64`), and `syscall` services the call it names. The call numbers and the

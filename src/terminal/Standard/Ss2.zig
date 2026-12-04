@@ -21,7 +21,7 @@ fn parse(input: []const u8) Standard.Result {
     return .{ .token = null, .consumed = 3 };
 }
 
-test "SS2 is consumed without a token" {
+test "SS2 is consumed and doesn't yield a token" {
     const r = parse("\x1bNP");
     try std.testing.expect(r.token == null);
     try std.testing.expectEqual(3, r.consumed);

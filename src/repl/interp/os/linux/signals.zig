@@ -1,12 +1,12 @@
-//! The program's signals, as the kernel stores them for a process with one thread: a mask of the
+//! The program's signals, in the kernel's state for a process with one thread: a mask of the
 //! signals blocked from delivery, the signals sent while blocked, and an action for each signal
 //! (see https://man7.org/linux/man-pages/man7/signal.7.html). A signal the process sends itself is
 //! delivered at once unless blocked, and a blocked one when the mask unblocks it.
 //!
 //! A delivered signal takes its action: its default ends the process, or leaves it be for a
 //! signal whose default is to be ignored, and an ignored signal leaves it be. A handler the
-//! program installs runs as the kernel runs one, on the way back to the program (see
-//! `takeHandler`): with the action's mask, and the signal itself, blocked until it returns.
+//! program installs runs on the way back to the program, matching the kernel (see `takeHandler`):
+//! with the action's mask, and the signal itself, blocked until it returns.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -21,7 +21,7 @@ const errorWord = linux_os.errorWord;
 /// The bytes of the kernel's signal set, which `rt_sigprocmask` and `rt_sigaction` take.
 const sigset_bytes = linux.NSIG / 8;
 
-/// A signal's action as the kernel takes it from `rt_sigaction`, in `linux.k_sigaction`'s layout.
+/// A signal's action, the one `rt_sigaction` passes the kernel, in `linux.k_sigaction`'s layout.
 /// The bytes are stored as the program wrote them, since a handler address the program passes
 /// needn't be a valid function pointer.
 const Action = [@sizeOf(linux.k_sigaction)]u8;
@@ -132,8 +132,8 @@ pub fn send(
     return 0;
 }
 
-/// Delivers every pending signal the mask doesn't block, lowest first, as the kernel does on the
-/// way back to the program.
+/// Delivers every pending signal the mask doesn't block, lowest first, on the way back to the
+/// program, matching the kernel.
 fn deliverPending(context: os.Context) os.Error!void {
     const state = &context.process.state;
     while (state.pending & ~state.blocked != 0) {
@@ -196,7 +196,7 @@ fn deliver(context: os.Context, signum: u32) os.Error!void {
 const si_user: i32 = 0;
 const si_tkill: i32 = -6;
 
-/// The next due handler's call, lowest signal first, set up as the kernel sets one up: the
+/// The next due handler's call, lowest signal first, set up matching the kernel: the
 /// action's mask, and the signal itself unless `SA_NODEFER`, join the blocked signals until the
 /// handler returns; `SA_RESETHAND` puts the default action back; an `SA_SIGINFO` handler takes
 /// the signal's `siginfo_t` and a null context.

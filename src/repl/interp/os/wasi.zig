@@ -1,7 +1,7 @@
 //! WASI preview 1 functions as the interpreter services them (see `os`). The program calls them as
 //! external functions of the `wasi_snapshot_preview1` module (see `std.os.wasi`); each takes its
 //! arguments as words and returns an error number (see `std.os.wasi.errno_t`). A call the
-//! interpreter can't serve the way a WASI host does fails with `error.Unsupported`.
+//! interpreter can't serve faithfully fails with `error.Unsupported`.
 //!
 //! The descriptor calls live in `files`. The types come from `std.os.wasi`, which describes the
 //! host; a session's target is the host (see `Session.standUp`), so they describe the target too.

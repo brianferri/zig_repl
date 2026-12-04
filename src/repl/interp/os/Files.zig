@@ -1,5 +1,5 @@
-//! The program's file descriptor table. Standard input, output and error are pipes the session
-//! holds the other ends of; every other descriptor stands for a descriptor of the REPL's own
+//! The program's file descriptor table. Standard input, output and error are pipes whose other
+//! ends are the session's; every other descriptor stands for a descriptor of the REPL's own
 //! process, which the program's file system calls are forwarded through (see `os.linux.files`).
 //! The program numbers its descriptors itself, so it reaches only the host descriptors it opened,
 //! never the REPL's own.
@@ -16,7 +16,7 @@ descriptors_before_run: [descriptors_max]?Descriptor = initial,
 /// run ends: a failed run puts each back at its descriptor, and a successful one closes it.
 closes_deferred: std.ArrayList(DeferredClose) = .empty,
 
-/// The most descriptors a process holds at once: the soft limit Linux gives a process by default
+/// The most descriptors a process has open at once: the soft limit Linux gives a process by default
 /// (`RLIMIT_NOFILE`). Past it, opening a file fails.
 pub const descriptors_max = 1024;
 

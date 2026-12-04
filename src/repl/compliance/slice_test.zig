@@ -465,7 +465,7 @@ test "compliance: storing through a pointer-to-array writes the sub-array range"
     });
 }
 
-// A slice or pointer to an array renders as `@compileLog` prints it: a pointer shows the whole
+// A slice or pointer to an array renders in `@compileLog`'s format: a pointer shows the whole
 // array it points into, and a slice adds its `[0..len]` range.
 test "compliance: a slice or pointer-to-array renders as @compileLog prints it" {
     try compliance.check(a, &.{

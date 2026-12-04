@@ -26,8 +26,8 @@ vtable: *const VTable,
 pub const Result = union(enum) {
     /// Unrecognised token shape; the dispatcher tries the next protocol.
     not_mine,
-    /// Claimed mid-accumulation, no event yet; the dispatcher pulls another
-    /// token without asking any other protocol.
+    /// Claimed mid-accumulation, before an event; the dispatcher pulls another token and gives
+    /// it to the same protocol.
     consumed,
     event: Event,
 };
@@ -45,7 +45,7 @@ pub fn tryInterpret(p: *Protocol, token: Token) Result {
 }
 
 /// The event the first of `protocols` to claim `token` makes of it, in priority order, or null
-/// when none claims it or the one that does holds it mid-accumulation.
+/// when none claims it or the one that claims it is still accumulating.
 pub fn interpret(protocols: []const *Protocol, token: Token) ?Event {
     for (protocols) |p| {
         switch (tryInterpret(p, token)) {

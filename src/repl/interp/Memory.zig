@@ -1,4 +1,4 @@
-//! The interpreter's memory: allocations of bytes, laid out as the target lays them out.
+//! The interpreter's memory: allocations of bytes in the target's layout.
 //!
 //! Every allocation has an address, which never changes and is never given to another
 //! allocation, so a pointer to a freed allocation stays recognizably dead. Allocations are placed
@@ -53,9 +53,9 @@ fn guardAfter(origin: Origin) u64 {
     };
 }
 
-/// The most bytes the mappings may have mapped together. A map past it fails, as the operating
-/// system's fails when the process runs out of memory, so a line that allocates without bound
-/// stops at `error.OutOfMemory` and the host's own memory stays available.
+/// The most bytes the mappings may have mapped together. A map past it fails, the failure the
+/// operating system reports when the process runs out of memory, so a line that allocates
+/// endlessly stops at `error.OutOfMemory` and the host's own memory stays available.
 pub const mapped_bytes_max: u64 = 256 * 1024 * 1024;
 
 pub const Error = std.mem.Allocator.Error || error{
@@ -242,7 +242,7 @@ pub const Bytes = struct {
     }
 };
 
-/// A pointer as the interpreter stores it: the address and the allocation it was made from.
+/// A pointer in the interpreter's memory: the address and the allocation it was made from.
 pub const Pointer = struct {
     /// Null for an address made from an integer (`@ptrFromInt`), which resolves by address.
     allocation: ?Allocation.Id,
@@ -266,7 +266,7 @@ pub fn deinit(memory: *Memory) void {
     memory.function_table.deinit(memory.gpa);
 }
 
-/// Frees every allocation and starts addresses over, as a session does when its lines are removed.
+/// Frees every allocation and starts addresses over, for a session whose lines are removed.
 pub fn reset(memory: *Memory) void {
     memory.deinit();
     memory.* = .init(memory.gpa);
@@ -375,9 +375,9 @@ fn unmapBytes(memory: *Memory, allocation: *Allocation, start: u64, stop: u64) v
     allocation.live = false;
 }
 
-/// Grows the mapping `id` in place to `size` bytes, the new ones mapped zero bytes, as `map` gives
-/// them. Returns false when another allocation follows it, or when growing would take the mapped
-/// bytes past `mapped_bytes_max`.
+/// Grows the mapping `id` in place to `size` bytes, the new ones zero bytes (see `map`). Returns
+/// false when another allocation follows it, or when growing would take the mapped bytes
+/// past `mapped_bytes_max`.
 pub fn extend(memory: *Memory, id: Allocation.Id, size: u64) Error!bool {
     const allocation = memory.get(id);
     assert(allocation.origin == .mapping);
@@ -465,8 +465,8 @@ pub fn store(memory: *Memory, pointer: Pointer, bytes: Bytes) Error!void {
 }
 
 /// The allocation `pointer` reaches and the offset of its address there, after checking that the
-/// allocation is live and has `len` bytes from that offset. A pointer without provenance
-/// resolves by address. A write is also checked against the constants' read-only bytes.
+/// allocation is live and has `len` bytes from that offset. A pointer that doesn't carry
+/// provenance resolves by address. A write is also checked against the constants' read-only bytes.
 pub fn resolve(
     memory: *Memory,
     pointer: Pointer,
@@ -531,7 +531,7 @@ pub fn endRun(memory: *Memory, succeeded: bool) void {
     }
 }
 
-/// Puts the allocation `id` back as `saved` stores it, taking ownership of `saved`.
+/// Puts the allocation `id` back to the state `saved` stores, taking ownership of `saved`.
 fn restore(memory: *Memory, id: Allocation.Id, saved: Saved) void {
     const allocation = memory.get(id);
     if (allocation.live) {

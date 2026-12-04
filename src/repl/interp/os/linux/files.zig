@@ -357,7 +357,7 @@ fn readable(context: os.Context, fd: u64, positional: bool) Translated {
 
 /// The host directory descriptor a path relative to the program's `dirfd` resolves against: the
 /// working directory for `AT_FDCWD`, which the program shares with the REPL, or the host
-/// descriptor `dirfd` stands for. An absolute path ignores the directory, as the kernel does.
+/// descriptor `dirfd` stands for. An absolute path ignores the directory, matching the kernel.
 fn directory(context: os.Context, dirfd: u64, path: []const u8) Translated {
     const at_fdcwd: usize = @bitCast(@as(isize, linux.AT.FDCWD));
     if (std.fs.path.isAbsolute(path)) return .{ .host = at_fdcwd };
@@ -372,7 +372,7 @@ fn directory(context: os.Context, dirfd: u64, path: []const u8) Translated {
     };
 }
 
-/// Writes the status of a pipe at `statxbuf`, as `statx` gives it for one: an empty FIFO the
+/// Writes the status `statx` gives a pipe at `statxbuf`: an empty FIFO the
 /// process may read and write.
 fn statxPipe(context: os.Context, statxbuf: u64) os.Error!u64 {
     var buffer = std.mem.zeroes(linux.Statx);

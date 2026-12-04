@@ -101,7 +101,7 @@ test "compliance: @compileError fails on both sides" {
 }
 
 // A line runs as a function body, so it's at runtime unless it asks for comptime.
-test "compliance: @inComptime holds in a comptime expression" {
+test "compliance: @inComptime is true in a comptime expression" {
     try compliance.check(a, &.{
         .{
             .src = &.{

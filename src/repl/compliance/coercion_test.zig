@@ -12,7 +12,7 @@ test "compliance: a comptime-known int coerces to a fixed-width int when it fits
     });
 }
 
-test "compliance: a comptime-known float coerces to an integer when it has no fractional part" {
+test "compliance: a comptime-known float coerces to an integer when its fractional part is zero" {
     try compliance.check(a, &.{
         .{ .src = &.{"blk: { const x: u8 = 2.0; break :blk x; }"}, .want = compliance.want(blk: {
             const x: u8 = 2.0;
@@ -707,7 +707,7 @@ test "compliance: an anonymous array literal initializes through ?/! result type
     });
 }
 
-test "compliance: a pointer to a sentinel array coerces to the same pointer without the sentinel" {
+test "compliance: a pointer to a sentinel array coerces to a pointer to the plain array" {
     try compliance.check(a, &.{
         .{
             .src = &.{"blk: { const p: *const [5]u8 = \"hello\"; break :blk p[1]; }"},

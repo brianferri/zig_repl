@@ -14,7 +14,7 @@ import * as http from "./http.js";
  * What a caller of `run` hears while the program runs: `onStart` once the program is compiled
  * and starting, `onListen` with the port each time the program starts listening on one, and
  * `onOutput` with what it prints as it prints it. With `onOutput`, the settled promise carries
- * only how the program ended; without it, everything the program printed too.
+ * only how the program ended; when it's absent, everything the program printed too.
  * @typedef {object} RunHooks
  * @property {() => void} [onStart]
  * @property {(port: number) => void} [onListen]

@@ -8,7 +8,7 @@
 //! The program's stack, whose size the target sets, bounds how deep calls nest, as it bounds
 //! compiled code's.
 //!
-//! Every value is bytes, laid out as the target lays it out (see `layout`), and memory is the
+//! Every value is bytes, in the target's layout (see `layout`), and memory is the
 //! interpreter's own (see `Memory`): pointers carry the allocation they point into, and every
 //! access is checked against that allocation. Arithmetic, comparison and conversion read their
 //! operands back as compiler values and compute through the compiler's own folds.
@@ -196,8 +196,7 @@ pub const Interpreter = struct {
 
     /// The size of the program's stack, the size the linkers give a program's stack by default on
     /// the targets a session runs on (see `link.Elf`, `link.Lld` and `link.Wasm`). Past it a call
-    /// overflows the stack, which ends the process as the operating system ends one (see
-    /// `os.fault`).
+    /// overflows the stack, which ends the process (see `os.fault`).
     const stack_bytes: u64 = 16 * 1024 * 1024;
 
     pub fn init(gpa: std.mem.Allocator) Interpreter {
@@ -317,7 +316,7 @@ pub const Interpreter = struct {
 
     /// The error return trace a run's first function records into. That function has the default
     /// calling convention, so it receives its trace from its caller, the interpreter; the trace is
-    /// built as `Sema.setupErrorReturnTrace` builds one for a function that starts its own: room
+    /// built for a function that starts its own (see `Sema.setupErrorReturnTrace`): room
     /// for `error_return_trace_address_count` return addresses and an index of 0. Returns null when
     /// the analysis never resolved `std.lang.StackTrace`, since no code then reads a trace.
     fn startErrorReturnTrace(self: *Interpreter, pt: PerThread) Error!?Pointer {
@@ -1024,8 +1023,7 @@ pub const Interpreter = struct {
         frame: []const Bytes,
     ) Error!Bytes {
         const ty_op = air.instructions.items(.data)[@backingInt(inst)].ty_op;
-        // * An undefined pointer gives an undefined address, as Sema folds it (see
-        // `Sema.zirIntFromPtr`).
+        // * An undefined pointer gives an undefined address (see `Sema.zirIntFromPtr`).
         const operand = try self.operandBytes(pt, ty_op.operand, frame);
         if (!operand.isDefined(0, operand.data.len)) {
             return self.encode(pt, try pt.undefValue(ty_op.ty));
@@ -1660,7 +1658,7 @@ pub const Interpreter = struct {
         return self.encode(pt, .makeBool(error_value <= layout.errorCount(pt)));
     }
 
-    /// Enters the body of the block `inst`, as `codegen.c.lowerBlock` lowers one. A branch to the
+    /// Enters the body of the block `inst` (see `codegen.c.lowerBlock`). A branch to the
     /// block leaves it, and stores the branch's value in the frame as the block's result.
     fn airBlock(air: *const Air, inst: Air.Inst.Index) Flow {
         return .{ .enter = .{ .kind = .{ .block = inst }, .body = air.unwrapBlock(inst).body } };
@@ -2060,8 +2058,8 @@ pub const Interpreter = struct {
             else => {},
         }
 
-        // * A parameter with one possible value gets no `arg` instruction: the body uses the value
-        // itself (see `Zcu.PerThread.analyzeFuncBodyInner`).
+        // * A parameter with one possible value doesn't get an `arg` instruction: the body uses
+        // the value itself (see `Zcu.PerThread.analyzeFuncBodyInner`).
         const args = try self.arena.allocator().alloc(Bytes, call.args.len);
         var arg_count: usize = 0;
         for (call.args) |ref| {
@@ -2354,10 +2352,10 @@ pub const Interpreter = struct {
         return .{ .allocation = id, .address = self.memory.get(id).address };
     }
 
-    /// Lowers the stack pointer past `size` bytes at `alignment`, as a backend places a local in
-    /// its call's frame, so the program's locals use the stack up as compiled code's do; the local
-    /// itself is an allocation of its own, which checks every access to it. The call's return
-    /// gives the space back (see `runFunc`).
+    /// Lowers the stack pointer past `size` bytes at `alignment`, the space a backend reserves for
+    /// a local in its call's frame, so the program's locals take the stack space compiled code's
+    /// locals take; the local itself is an allocation of its own, which checks every access to
+    /// it. The call's return gives the space back (see `runFunc`).
     fn reserveStack(
         self: *Interpreter,
         pt: PerThread,
@@ -2585,7 +2583,7 @@ pub const Interpreter = struct {
         return bytes;
     }
 
-    /// Builds a bitpack struct from its fields as `Sema.finishStructInit` folds one: each field's
+    /// Builds a bitpack struct from its fields (see `Sema.finishStructInit`): each field's
     /// bits follow the previous field's, an undefined field's as zero bits (see `hostBits`).
     fn bitpackInit(
         self: *Interpreter,
@@ -2785,8 +2783,8 @@ pub const Interpreter = struct {
         return self.compare(pt, lhs_value, rhs_value, ty, op);
     }
 
-    /// Compares two optionals whose payload isn't their representation, as a backend lowers it
-    /// (see `codegen.llvm.FuncGen.cmp`): two nulls are equal, a null and a payload are not, and two
+    /// Compares two optionals whose payload isn't their representation (see
+    /// `codegen.llvm.FuncGen.cmp`): two nulls are equal, a null and a payload are not, and two
     /// payloads compare as the payload type. An undefined null flag gives an undefined result.
     fn compareOptionals(
         self: *Interpreter,
@@ -3223,9 +3221,9 @@ pub const Interpreter = struct {
         return Value.mulAddScalar(ty, mulend1, mulend2, addend, pt);
     }
 
-    /// The value `@atomicRmw` stores, as `Sema.zirAtomicRmw` folds it: what `op` makes of the
-    /// stored value and the operand. A bitpack struct or union combines as its backing integer, as
-    /// the backends run it, where Sema's comptime fold reaches `unreachable`.
+    /// The value `@atomicRmw` stores (see `Sema.zirAtomicRmw`): what `op` makes of the stored value
+    /// and the operand. A bitpack struct or union combines as its backing integer, matching the
+    /// backends; Sema's comptime fold reaches `unreachable` on one.
     fn atomicRmwValue(
         self: *Interpreter,
         elem_ty: Type,
@@ -3268,7 +3266,7 @@ pub const Interpreter = struct {
         return .fromInterned(key.@"bitpack".backing_int_val);
     }
 
-    /// `@reduce` of the vector `operand_value`, of type `operand_ty`, as `Sema.zirReduce` folds it:
+    /// `@reduce` of the vector `operand_value`, of type `operand_ty` (see `Sema.zirReduce`):
     /// the elements combined in order, integer sums and products wrapping.
     fn reduceValue(
         self: *Interpreter,
@@ -3378,7 +3376,7 @@ pub const Interpreter = struct {
         return pt.aggregateValue(dest_ty, elems);
     }
 
-    /// An integer as a float, as `Sema.zirFloatFromInt` folds it: through `f128`, which rounds an
+    /// An integer as a float (see `Sema.zirFloatFromInt`): through `f128`, which rounds an
     /// integer of more than 113 significant bits twice, where compiled code rounds once.
     fn floatFromIntScalar(pt: PerThread, operand_value: Value, float_ty: Type) Error!Value {
         if (operand_value.isUndef(pt.zcu)) return pt.undefValue(float_ty);
@@ -3394,8 +3392,8 @@ pub const Interpreter = struct {
         return pt.intValue(int_ty, try pt.getErrorValue(err_name));
     }
 
-    /// The name of an enum tag, as `Sema.zirTagName` folds `@tagName` (see `nameSlice`). A tag
-    /// without a name is illegal behavior.
+    /// The name of an enum tag (see `Sema.zirTagName` and `nameSlice`). A tag that doesn't have a
+    /// name is illegal behavior.
     fn tagName(
         self: *Interpreter,
         pt: PerThread,
@@ -3410,7 +3408,7 @@ pub const Interpreter = struct {
         return self.nameSlice(pt, enum_ty.enumFieldName(field_index, zcu), slice_ty);
     }
 
-    /// The name of an error, as `Sema.zirErrorName` folds `@errorName` (see `nameSlice`).
+    /// The name of an error (see `Sema.zirErrorName` and `nameSlice`).
     fn errorName(
         self: *Interpreter,
         pt: PerThread,
@@ -3442,10 +3440,9 @@ pub const Interpreter = struct {
         } }));
     }
 
-    /// The error whose value is the integer (see `intFromError`), as `Sema.zirErrorFromInt` folds
-    /// `@errorFromInt`. Zero, or an integer past the global error set's last error, is illegal
-    /// behavior; runtime safety checks both before this instruction, with `cmp_neq` and
-    /// `cmp_lte_errors_len`.
+    /// The error whose value is the integer (see `intFromError` and `Sema.zirErrorFromInt`). Zero,
+    /// or an integer past the global error set's last error, is illegal behavior; runtime safety
+    /// checks both before this instruction, with `cmp_neq` and `cmp_lte_errors_len`.
     fn errorFromInt(pt: PerThread, operand_value: Value, error_ty: Type) Error!Value {
         if (operand_value.isUndef(pt.zcu)) return pt.undefValue(error_ty);
         const error_value = operand_value.toUnsignedInt(pt.zcu);
@@ -3484,9 +3481,9 @@ pub const Interpreter = struct {
         return it.elseBody();
     }
 
-    /// Runs the panic function Sema prepared for a failed safety check, as a backend calls it where
-    /// an instruction carries its own check (see `Air.Legalize`). The function doesn't return: the
-    /// panic handler ends the process, which stops the run.
+    /// Runs the panic function Sema prepared for a failed safety check, where an instruction
+    /// carries its own check, matching the backends (see `Air.Legalize`). The function doesn't
+    /// return: the panic handler ends the process, which stops the run.
     fn safetyPanic(
         self: *Interpreter,
         pt: PerThread,
@@ -3554,9 +3551,8 @@ pub const Interpreter = struct {
         };
     }
 
-    /// Compares two operands of type `ty`, element by element for vectors, as the compiler folds a
-    /// comparison (see `Sema.cmpSelf`): an undefined operand, or element, gives an undefined
-    /// result.
+    /// Compares two operands of type `ty`, element by element for vectors (see `Sema.cmpSelf`): an
+    /// undefined operand, or element, gives an undefined result.
     fn compare(
         self: *Interpreter,
         pt: PerThread,

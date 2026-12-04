@@ -21,7 +21,7 @@ pub fn detect(no_color: bool, colorterm: ?[]const u8, term: ?[]const u8) ColorLe
     return .basic;
 }
 
-/// The level the environment asks for: `NO_COLOR` disables color as the compiler reads it (see
+/// The level the environment asks for: `NO_COLOR` disables color (see
 /// `std.zig.Color.settingFromEnvironment`), and otherwise `COLORTERM` and `TERM` pick the tier. A
 /// `Terminal` always writes to a terminal, so `CLICOLOR_FORCE` and the default agree.
 pub fn fromEnv(environ: *const std.process.Environ.Map) ColorLevel {

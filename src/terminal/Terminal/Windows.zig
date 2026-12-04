@@ -1,7 +1,7 @@
 //! Windows console backend: puts the console in virtual-terminal mode so the Parser / Protocol
 //! layers see the same ANSI stream they do on POSIX. The standard handles come from the process
 //! parameters (see `std.os.windows.peb`), and every console request goes to the console driver
-//! through ntdll, as `std.Io.Threaded` sends its own (see `std.os.windows.CONSOLE.USER_IO`).
+//! through ntdll (see `std.Io.Threaded` and `std.os.windows.CONSOLE.USER_IO`).
 //!
 //! Raw mode turns processed input off, so Ctrl+C reaches the editor as a byte. A console control
 //! event that ends the process, such as Ctrl+Break, leaves the console in raw mode: the handler
@@ -110,8 +110,8 @@ pub fn setRawMode(self: *Windows, comptime phase: enum { probe, interactive }) E
 pub fn restore(self: *Windows) void {
     if (!live) return;
     live = false;
-    // A panic on the cleanup path would strand the console in raw mode, so failures are
-    // swallowed, as `Posix.restore` does.
+    // A panic on the cleanup path would strand the console in raw mode, so the failures
+    // are swallowed (see `Posix.restore`).
     setConsoleMode(self.io, self.stdin, self.original_input_mode) catch {};
     setConsoleMode(self.io, self.stdout, self.original_output_mode) catch {};
     var set_input_codepage = USER_IO.SET_CP(.Input, self.original_input_codepage);
@@ -121,7 +121,7 @@ pub fn restore(self: *Windows) void {
 }
 
 /// Reads what the console sent. In the probe phase a read returns 0 bytes when the console is
-/// silent for `probe_timeout`, as `Posix.read` does.
+/// silent for `probe_timeout` (see `Posix.read`).
 pub fn read(self: *Windows, buf: []u8) Error!usize {
     assert(buf.len > 0);
     if (self.probing) {

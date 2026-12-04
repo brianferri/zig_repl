@@ -50,7 +50,7 @@ pub const Host = struct {
         name: []const u8,
         arguments: []const u64,
     ) Error!u64,
-    /// Ends the run as the host ends a process at `kind`.
+    /// Ends the run and the process at `kind`.
     fault: fn (context: Context, kind: Fault) Error,
     /// Closes a descriptor of the REPL's own process, which a program's descriptor stood for.
     hostClose: fn (host_fd: std.Io.File.Handle) void,
@@ -139,8 +139,8 @@ const unsupported = struct {
     }
 };
 
-/// What a program did that ends its run as the operating system ends the process: overflowing its
-/// stack, `@trap()`, or `@breakpoint()` without a debugger.
+/// What a program did that ends the process: overflowing its stack, `@trap()`, or `@breakpoint()`
+/// when the process isn't being debugged.
 pub const Fault = enum { stack_overflow, trap, breakpoint };
 
 pub const Error = Memory.Error || error{
@@ -148,7 +148,7 @@ pub const Error = Memory.Error || error{
     Terminated,
     /// The program asked for something the interpreter doesn't emulate (see `Process.stop`).
     Unsupported,
-    /// A wasm engine stopped the program, as it does at `@trap()` and at what it can't run.
+    /// A wasm engine stopped the program: at `@trap()`, or at code it can't run.
     Trap,
 };
 
@@ -168,14 +168,14 @@ pub const Process = struct {
     /// `error.Unsupported`.
     stop: ?Stop = null,
 
-    /// Closes every file the program has open, as the operating system does when a process ends.
+    /// Closes every file the program has open, ending the process.
     pub fn deinit(process: *Process, gpa: std.mem.Allocator) void {
         process.closeAll();
         process.files.deinit(gpa);
     }
 
-    /// Gives the program a new process's files and state, as a session does when its lines are
-    /// removed: standard input, output and error, the REPL's preopened directories, and the
+    /// Gives the program a new process's files and state, for a session whose lines are removed:
+    /// standard input, output and error, the REPL's preopened directories, and the
     /// host's state for a new process, such as every signal unblocked with its default action.
     pub fn reset(process: *Process) void {
         process.closeAll();
@@ -312,7 +312,7 @@ pub const UserString = union(enum) {
     string: [:0]const u8,
     /// The string's bytes run outside the mapped bytes of one live allocation before its NUL.
     fault,
-    /// The string runs `len_max` bytes without a NUL.
+    /// The string's first `len_max` bytes don't contain a NUL.
     too_long,
 };
 
@@ -510,8 +510,8 @@ pub const Operand = struct {
     value: u64,
 };
 
-/// Runs inline assembly against the operating system, returning the word its result output binds,
-/// as the host runs it (see `host`).
+/// Runs inline assembly against the host's operating system (see `host`) and returns the word
+/// its result output binds.
 pub fn assembly(
     context: Context,
     target: *const std.Target,
@@ -542,7 +542,7 @@ pub fn call(
     return host.call(context, library, name, arguments);
 }
 
-/// Ends the run as the host ends a process at `kind` (see `host`).
+/// Ends the run and the process at `kind` (see `host`).
 pub fn fault(context: Context, kind: Fault) Error {
     return host.fault(context, kind);
 }

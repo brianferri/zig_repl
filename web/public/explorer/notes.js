@@ -9,7 +9,7 @@
 // `inline code`, `**bold**`, links, and fenced code blocks.
 //
 // A link to another note, a relative `.md` address, opens that note in place: a paragraph made of
-// only the link embeds it as the note renders, and a link inside text expands it on a click. A
+// only the link embeds it when the note renders, and a link inside text expands it on a click. A
 // block fenced as `zig` is a live example: it shows as an editable snippet with the result of
 // evaluating it beneath, and evaluates again on each edit.
 
@@ -27,7 +27,7 @@ const EXAMPLE_IDLE = 300;
 /** Inline code, a bold run, or a link with its text and target. */
 const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
 
-/** A paragraph holding only a link to another note. */
+/** A paragraph containing only a link to another note. */
 const EMBED = /^\[([^\]]+)\]\(([^)\s]+\.md)\)$/;
 /**
  * @typedef {{ kind: "heading", level: number, text: string }

@@ -203,7 +203,7 @@ test "compliance: integer bit-count and bit/byte reversal builtins" {
     });
 }
 
-test "compliance: intInfo unwraps vectors without misclassifying non-ints" {
+test "compliance: intInfo unwraps vectors and classifies non-ints by their own type" {
     try compliance.check(a, &.{
         .{
             .src = &.{"(@as(@Vector(2, u8), .{ 1, 2 }) << @as(@Vector(2, u3), .{ 1, 2 }))[1]"},
@@ -240,8 +240,8 @@ test "compliance: bit_not and negate" {
     });
 }
 
-// A line is a container-level initializer, where `try` has no function to return from, so the error
-// unions unwrap with `catch unreachable`.
+// A line is a container-level initializer, where `try` doesn't have a function to return from, so
+// the error unions unwrap with `catch unreachable`.
 test "compliance: @ptrCast and @alignCast peel a wrapping error-union result type" {
     try compliance.check(a, &.{
         .{

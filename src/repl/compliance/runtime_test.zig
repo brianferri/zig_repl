@@ -210,7 +210,7 @@ test "compliance: runtime vectors build, store and reduce element by element" {
     });
 }
 
-test "compliance: runtime memory holds globals, locals, bit fields and pointers in bytes" {
+test "compliance: runtime memory stores globals, locals, bit fields and pointers in bytes" {
     try compliance.check(a, &.{
         .{
             .src = &.{

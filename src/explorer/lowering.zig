@@ -197,8 +197,8 @@ pub fn capture(
         .assembly = &.{},
     });
     const entry = lowering.captured.getOrPutAssumeCapacity(func_index);
-    // ? A codegen compile runs one update without incremental analysis, which analyzes each
-    // function body once (see `codegen.compile`).
+    // ? A codegen compile runs one full, nonincremental update, which analyzes each function
+    // body once (see `codegen.compile`).
     assert(!entry.found_existing);
     entry.value_ptr.* = .{ .sources = sources, .function_index = function_index };
     lowering.pending += 1;
@@ -286,7 +286,7 @@ fn codegenFailure(
 
 /// The AIR in body order, one row per instruction, with a row naming each branch of a
 /// conditional or a switch. Fills `air_spans`, the span of every instruction: an instruction
-/// legalization appended takes the span of the instruction it replaced, which holds it.
+/// legalization appended takes the span of the instruction it replaced, which contains it.
 fn airRows(
     arena: Allocator,
     gpa: Allocator,

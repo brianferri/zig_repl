@@ -256,13 +256,12 @@ pub fn compile(repl: *Repl, len: usize) bool {
     return true;
 }
 
-/// Compiles the input for x86_64 as the explorer's outline lays it out (see
-/// `explorer.outline.prepare`), so its ZIR has the outline's indices, and writes each function's
-/// AIR, MIR and assembly to the result buffer as JSON with spans in the input (see
-/// `explorer.lowering`). A
-/// trailing expression is a function of its own, as the session runs it; a lone expression lowers
-/// to an empty list. Returns false on a compile error, or a lowering larger than the result buffer,
-/// with the reason in the buffer.
+/// Compiles the input for x86_64 in the explorer's outline layout (see `explorer.outline.prepare`),
+/// so its ZIR has the outline's indices, and writes each function's AIR, MIR and assembly to the
+/// result buffer as JSON with spans in the input (see `explorer.lowering`). A trailing expression
+/// is a function of its own (see `Session.evalExpr`); a lone expression lowers to an empty list.
+/// Returns false on a compile error, or a lowering larger than the result buffer, with the
+/// reason in the buffer.
 pub fn lower(repl: *Repl, len: usize) bool {
     repl.result_len = 0;
     const active = repl.session orelse return false;

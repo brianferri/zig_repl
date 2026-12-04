@@ -2,7 +2,7 @@
 //! installs SIGINT/SIGTERM/SIGHUP handlers that restore cooked mode before the process dies.
 //!
 //! Single-instance: termios save state and prior signal handlers live in
-//! file-local statics because POSIX signal handlers carry no userdata; `init`
+//! file-local statics because POSIX signal handlers don't carry userdata; `init`
 //! enforces this with the `live` flag (`error.AlreadyLive` otherwise).
 
 const std = @import("std");
@@ -21,7 +21,7 @@ const probe_timeout_dsecs: u8 = 5;
 const vmin_index = @backingInt(posix.V.MIN);
 const vtime_index = @backingInt(posix.V.TIME);
 
-/// File-local because signal handlers carry no userdata; only one backend lives at a time.
+/// File-local because signal handlers don't carry userdata; only one backend lives at a time.
 var saved_termios: ?posix.termios = null;
 var saved_termios_fd: posix.fd_t = 0;
 var prior_sigint: posix.Sigaction = undefined;
@@ -81,8 +81,7 @@ pub fn setRawMode(self: *Posix, comptime phase: enum { probe, interactive }) Err
 
 pub fn restore(self: *Posix) void {
     if (saved_termios) |orig| {
-        // A cleanup-path panic would strand the shell in raw mode with no
-        // diagnostic; swallow instead.
+        // A cleanup-path panic would strand the shell in raw mode, so the error is swallowed.
         posix.tcsetattr(saved_termios_fd, .NOW, orig) catch {};
         saved_termios = null;
     }

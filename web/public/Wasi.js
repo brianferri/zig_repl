@@ -4,8 +4,8 @@
 // The guest sees standard input, output and error on descriptors 0, 1 and 2, and three
 // preopened directories on 3, 4 and 5: `/lib`, `/cache`, and `.`, the whole tree.
 //
-// Every function of the interface is provided. Each one checks its arguments the way the
-// specification describes and returns an error number for anything the guest got wrong. A failed
+// Every function of the interface is provided. Each one checks its arguments against the
+// specification and returns an error number for anything the guest got wrong. A failed
 // assertion means the host itself is broken, and traps the guest. A call on a descriptor that lacks
 // one of the rights the specification ties to the call returns `NOTCAPABLE`.
 //
@@ -24,7 +24,7 @@
 // @see https://github.com/WebAssembly/WASI/blob/main/legacy/preview1/docs.md
 // @see https://wasix.org/docs/api-reference
 
-/** The error numbers the functions return, named as in the specification's `errno` type. */
+/** The error numbers the functions return, named after the specification's `errno` type. */
 const ERRNO = Object.freeze({
     SUCCESS: 0,
     ADDRINUSE: 3,
@@ -91,7 +91,7 @@ const EVENTTYPE = Object.freeze({ CLOCK: 0, FD_READ: 1, FD_WRITE: 2 });
 const SUBCLOCKFLAGS = Object.freeze({ ABSTIME: 1 });
 const ADVICE_MAX = 5;
 
-/** The rights a descriptor carries, named as in the specification's `rights` type. */
+/** The rights a descriptor carries, named after the specification's `rights` type. */
 const RIGHTS = Object.freeze({
     FD_DATASYNC: 1n << 0n,
     FD_READ: 1n << 1n,
@@ -274,7 +274,7 @@ const textDecoderStrict = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * The outcome of resolving a path against a directory: the last component's name, the directory
- * holding it, and the node it names, or null when nothing has that name yet. `parent` is null
+ * containing it, and the node it names, or null when nothing has that name yet. `parent` is null
  * when the path ends in `.` or `..`. `directoryRequired` is set when the path ends in `/`.
  * @typedef {object} Resolved
  * @property {Directory | null} parent
@@ -897,7 +897,7 @@ export class Wasi {
 
         const directoryRequired = text.endsWith("/");
         // ? A `.` before the last name steps nowhere, and a last `.` names the directory itself,
-        // which calls on an entry reject as the kernel does for `rmdir("dir/.")`.
+        // which calls on an entry reject, matching the kernel on `rmdir("dir/.")`.
         const components = text.split("/").filter((name) => name !== "");
         const names = components.filter(
             (name, index) => name !== "." || index === components.length - 1,
@@ -1633,7 +1633,7 @@ export class Wasi {
         if (descriptor === undefined || !this.descriptors.has(to)) return ERRNO.BADF;
         if (from === to) return ERRNO.SUCCESS;
 
-        // ? The descriptor `to` names is closed first, as `dup2` closes it.
+        // ? The descriptor `to` names is closed first, matching `dup2`.
         const replaced = this.fd_close(to);
         assert(replaced === ERRNO.SUCCESS);
         this.descriptors.set(to, descriptor);
@@ -2163,7 +2163,7 @@ export class Wasi {
 
     /**
      * Starts queueing the connections sent to the socket's port. A socket that isn't bound yet is
-     * bound to the unspecified address and the lowest free dynamic port, as Linux does.
+     * bound to the unspecified address and the lowest free dynamic port, matching Linux.
      * @param {number} fd
      * @param {number} backlog - how many connections may wait to be accepted, from 1 to
      *   `BACKLOG_MAX`.

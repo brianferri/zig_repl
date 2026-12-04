@@ -1,5 +1,5 @@
-//! The program's file descriptor calls on WASI. Standard input, output and error are pipes the
-//! session holds the other ends of (see `os.Files`), and the program's preopened directories are
+//! The program's file descriptor calls on WASI. Standard input, output and error are pipes whose
+//! other ends are the session's (see `os.Files`), and the program's preopened directories are
 //! the REPL's own, at the same numbers. A call on any other descriptor is forwarded to the REPL's
 //! own WASI host as the program made it: its descriptors translated to the host's, its buffers
 //! copied between its memory and the host's, and the host's error number returned.
@@ -11,8 +11,8 @@ const Memory = @import("../../Memory.zig");
 const wasi = std.os.wasi;
 const Files = os.Files;
 
-/// A program descriptor translated to the host's, or the error number the call returns without
-/// the host.
+/// A program descriptor translated to the host's, or the error number the call returns
+/// before it reaches the host.
 const Translated = union(enum) {
     host: wasi.fd_t,
     returned: wasi.errno_t,
@@ -257,7 +257,7 @@ pub fn pathFilestatGet(
     return .SUCCESS;
 }
 
-/// The arguments of `path_open` as the program passes them, as words.
+/// The arguments the program passes `path_open`, as words.
 pub const PathOpen = struct {
     dirfd: u64,
     dirflags: u64,

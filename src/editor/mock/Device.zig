@@ -1,6 +1,5 @@
-//! Mock `Device` backed by a replayed event queue, so tests can drive a
-//! `Device` consumer without a raw-mode tty. `readEvent` yields the next
-//! queued event, then `null` once the queue drains.
+//! Mock `Device` backed by a replayed event queue, so tests drive a `Device` consumer from
+//! scripted events. `readEvent` yields the next queued event, then `null` once the queue drains.
 
 const std = @import("std");
 const assert = std.debug.assert;

@@ -139,8 +139,7 @@ fn classify(gpa: std.mem.Allocator, input: [:0]const u8) std.mem.Allocator.Error
     return if (readTokens(expression) > readTokens(declarations)) .expression else .declaration;
 }
 
-/// How many of `tree`'s tokens the parser read before its first error: all of them when it parsed
-/// without one.
+/// How many of `tree`'s tokens the parser read before its first error, all on a clean parse.
 fn readTokens(tree: std.zig.Ast) usize {
     if (tree.errors.len == 0) return tree.tokens.len;
     const first = tree.errors[0];
@@ -201,7 +200,7 @@ pub fn splitTrailingExpr(gpa: std.mem.Allocator, input: []const u8) std.mem.Allo
     }
 
     // ? The split is the last candidate with an expression after it and declarations before it; a
-    // later `}` closes a block inside the trailing expression itself, as in `x + blk: { ... }`.
+    // later `}` closes a block inside the trailing expression itself, such as `x + blk: { ... }`.
     var index = boundaries.items.len;
     while (index > 0) {
         index -= 1;
@@ -219,8 +218,7 @@ pub fn splitTrailingExpr(gpa: std.mem.Allocator, input: []const u8) std.mem.Allo
     return null;
 }
 
-/// Whether `source` parses as a container's declarations, without parse errors (see
-/// `isDeclarations`).
+/// Whether `source` parses cleanly as a container's declarations (see `isDeclarations`).
 fn parsesAsDeclarations(
     gpa: std.mem.Allocator,
     source: []const u8,
@@ -234,7 +232,7 @@ fn parsesAsDeclarations(
     return isDeclarations(tree);
 }
 
-/// Whether `tree` parsed without errors into declarations only. A container field parses at the
+/// Whether `tree` parsed cleanly into declarations only. A container field parses at the
 /// top level too (`struct { a: u8 }` reads as a tuple field), but it isn't a declaration.
 fn isDeclarations(tree: std.zig.Ast) bool {
     if (tree.errors.len != 0) return false;

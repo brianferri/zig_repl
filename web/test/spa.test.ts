@@ -65,7 +65,7 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
         assert.match(out, /Hi 42!/);
     });
 
-    await test("a function's address is its function table index, as in compiled wasm", async () => {
+    await test("a function's address is its table index, matching compiled wasm", async () => {
         const result = await page.evaluate(async () => {
             const { repl } = window;
             await repl.evalLine("fn tableEntry() u8 { return 7; }");
@@ -223,8 +223,8 @@ await describe(`wasm repl (${BROWSER_NAME})`, async () => {
             outlined: await window.repl.outline(text)
         }), source);
         assert.ok(lowered.ok);
-        // ? The trailing expression is a function of its own, as the session runs it. Functions are
-        // listed in the order the compiler analyzes them.
+        // ? The trailing expression is a function of its own (see `Session.evalExpr`). Functions
+        // are listed in the order the compiler analyzes them.
         const names = lowered.functions.map((fn) => fn.name);
         assert.deepEqual([...names].sort(), ["__repl_input", "add"]);
         const add = lowered.functions.find((fn) => fn.name === "add");

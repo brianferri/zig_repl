@@ -122,7 +122,7 @@ test "compliance: anonymous struct (.{ .a = ... }) field access" {
     });
 }
 
-// A global holding `&anon.field` (a pointer to a comptime field) is rejected by the compiler
+// A global storing `&anon.field` (a pointer to a comptime field) is rejected by the compiler
 // ("global variable contains reference to comptime var") once a line references it.
 test "compliance: a global pointer to a comptime anon-struct field is rejected" {
     try compliance.check(a, &.{
@@ -226,7 +226,7 @@ test "compliance: struct init and field access" {
 }
 
 // A comptime field is never written through its (standalone) comptime-field pointer, so a mutable
-// variable's storage never holds it: reading the field yields the type default, and the whole
+// variable's storage doesn't contain it: reading the field yields the type default, and the whole
 // value carries the field's value.
 test "compliance: a comptime struct field survives a mutable variable" {
     const S = "const S = struct { comptime x: u32 = 7, y: u32 = 0 };";

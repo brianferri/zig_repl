@@ -103,7 +103,7 @@ import { programRunner } from "./runner.js";
  */
 
 /**
- * The functions of the explorer's snippet as the backend lowers them, or the compile error that
+ * The functions of the explorer's snippet, lowered by the backend, or the compile error that
  * stopped it.
  * @typedef {{ ok: true, functions: Array<LoweredFunction> } | { ok: false, text: string }} Lowering
  */

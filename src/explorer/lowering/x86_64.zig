@@ -264,7 +264,7 @@ fn lowerFailure(
     return result.items;
 }
 
-/// Writes lowered instruction `lowered_index` as `encoder.Instruction.format` writes it, with each
+/// Writes lowered instruction `lowered_index` in `encoder.Instruction.format`'s form, with each
 /// operand a relocation fills written as the relocation's target.
 fn formatInstruction(
     lowered_inst: encoder.Instruction,

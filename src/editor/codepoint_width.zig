@@ -4,7 +4,7 @@
 
 const std = @import("std");
 
-/// The codepoints that take no column, such as combining marks, as a two-level bitmap (see `bit`).
+/// The codepoints zero columns wide, such as combining marks, as a two-level bitmap (see `bit`).
 const nonspacing = parsed: {
     @setEvalBranchQuota(1_000_000);
     break :parsed parseTable(@embedFile("nonspacing.h"));
@@ -63,7 +63,7 @@ fn tableLen(comptime header: []const u8) usize {
     return len;
 }
 
-test "codepointWidth measures ASCII, combining, wide and control codepoints as musl does" {
+test "codepointWidth matches musl on ASCII, combining, wide and control codepoints" {
     try std.testing.expectEqual(@as(?u2, 1), codepointWidth('a'));
     try std.testing.expectEqual(@as(?u2, 1), codepointWidth(0xe9));
     try std.testing.expectEqual(@as(?u2, 0), codepointWidth(0x0301));
