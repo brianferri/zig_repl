@@ -50,7 +50,7 @@ const LOWERING_IDLE = 700;
 
 /**
  * The characters the compiler trims off both ends of a snippet before it outlines, previews or
- * lowers it (see `replOutline` and `replLower` in `src/wasm.zig`).
+ * lowers it (see `outline` and `lower` in `src/drivers/wasm/Repl.zig`).
  */
 const TRIMMED = " \t\r\n";
 

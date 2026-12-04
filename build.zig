@@ -42,7 +42,7 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     const modules_wasm = createModules(b, wasm_target, wasm_optimize, compiler_wasm, repl_options_module);
 
     const wasm_module = b.createModule(.{
-        .root_source_file = b.path("src/wasm.zig"),
+        .root_source_file = b.path("src/root_wasm.zig"),
         .target = wasm_target,
         .optimize = wasm_optimize,
         .single_threaded = true,

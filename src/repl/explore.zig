@@ -59,6 +59,12 @@ pub const Prepared = struct {
     pub fn view(prepared: *const Prepared) View {
         return .{ .regions = prepared.regions_buffer[0..prepared.regions_len] };
     }
+
+    /// Whether the snippet declares anything, which a lone expression doesn't: its declarations
+    /// region is empty (see `prepare`).
+    pub fn hasDeclarations(prepared: *const Prepared) bool {
+        return prepared.regions_buffer[0].len > 0;
+    }
 };
 
 pub fn prepare(gpa: std.mem.Allocator, snippet: []const u8) !Prepared {
@@ -492,4 +498,17 @@ test "declarations then a trailing expression outline together, the expression a
 
     try testing.expect(zirFind(outline.zir, "int") != null);
     try expectSameSpan(mul, zirFind(outline.zir, "mul").?);
+}
+
+test "a snippet has declarations unless it is a lone expression" {
+    const snippets: []const struct { []const u8, bool } = &.{
+        .{ "const x = 40;", true },
+        .{ "const y = 7;\ny * 2", true },
+        .{ "y * 2", false },
+    };
+    for (snippets) |snippet| {
+        var prepared = try prepare(testing.allocator, snippet[0]);
+        defer prepared.deinit(testing.allocator);
+        try testing.expectEqual(snippet[1], prepared.hasDeclarations());
+    }
 }

@@ -116,6 +116,21 @@ pub fn writeList(w: *std.Io.Writer, level: ColorLevel) !void {
     }
 }
 
+/// Writes the registered themes as a JSON array of `{ name, accent, palette }`, so a graphical
+/// frontend paints its surfaces and prompt from the same registry the terminal draws from.
+pub fn writeJson(w: *std.Io.Writer) std.Io.Writer.Error!void {
+    const Entry = struct { name: []const u8, accent: Rgb, palette: Palette };
+    var entries: [registered.len]Entry = undefined;
+    for (registered, &entries) |theme, *entry| {
+        entry.* = .{
+            .name = theme.name,
+            .accent = theme.primary.color.rgb,
+            .palette = theme.palette,
+        };
+    }
+    try std.json.Stringify.value(entries[0..], .{}, w);
+}
+
 /// The registered theme named `name`, or null when none has that name.
 pub fn byName(name: []const u8) ?*const Theme {
     assert(name.len != 0);
@@ -132,6 +147,23 @@ test "byName resolves every registered theme and rejects an unknown one" {
         try testing.expectEqual(theme, byName(theme.name).?);
     }
     try testing.expectEqual(@as(?*const Theme, null), byName("nope"));
+}
+
+test "writeJson lists every registered theme with its accent and palette" {
+    var sink: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer sink.deinit();
+    try writeJson(&sink.writer);
+
+    const Entry = struct { name: []const u8, accent: Rgb, palette: Palette };
+    const json = sink.writer.buffered();
+    const parsed = try std.json.parseFromSlice([]Entry, testing.allocator, json, .{});
+    defer parsed.deinit();
+    try testing.expectEqual(registered.len, parsed.value.len);
+    for (registered, parsed.value) |theme, entry| {
+        try testing.expectEqualStrings(theme.name, entry.name);
+        try testing.expectEqual(theme.primary.color.rgb, entry.accent);
+        try testing.expectEqual(theme.palette, entry.palette);
+    }
 }
 
 const test_color: Color = .init(.{ .r = 1, .g = 2, .b = 3 }, 9, .yellow);
