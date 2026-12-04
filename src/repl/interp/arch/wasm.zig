@@ -6,7 +6,9 @@
 //! begin where `@wasmMemoryGrow` says they do.
 //!
 //! Wasm code doesn't have a return address to read, so its backend lowers `@returnAddress` to 0
-//! (see `codegen.wasm.CodeGen.airRetAddr`).
+//! (see `codegen.wasm.CodeGen.airRetAddr`), and its calls don't push a frame record: a frame is the
+//! stretch of the shadow stack the function reserves, and `@frameAddress` is its stack pointer (see
+//! `codegen.wasm.CodeGen.airFrameAddress`).
 
 const std = @import("std");
 const compiler = @import("compiler");
@@ -24,6 +26,7 @@ pub const architecture: arch.Architecture = .{
     .functionAddress = functionAddress,
     .functionAt = functionAt,
     .has_return_address = false,
+    .has_frame_record = false,
 };
 
 /// The pages linear memory spans: every page up to the next free address.

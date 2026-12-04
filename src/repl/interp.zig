@@ -493,7 +493,7 @@ pub const Interpreter = struct {
 
         for (call.locals.items) |id| self.memory.free(id);
         line.call = call.caller;
-        line.stack_pointer = call.frame_address + 2 * layout.pointerSize(pt.zcu);
+        line.stack_pointer = call.frame_address + frameRecordSize(pt);
         line.err_return_trace = call.caller_err_return_trace;
         line.depth -= 1;
     }
@@ -523,14 +523,23 @@ pub const Interpreter = struct {
         return id;
     }
 
-    /// Pushes `call`'s frame record below the caller's and returns its address. The record stores
-    /// the caller's frame address, 0 for the first call, and then the call's return address, as a
-    /// frame pointer chain lays them out on the targets a session runs on (see
-    /// `std.debug.StackIterator.fp_to_bp_offset` and `fp_to_ra_offset`).
+    /// The bytes of the frame record a call pushes (see `pushFrame`): two words, or 0 where calls
+    /// don't push one (see `arch.Architecture.has_frame_record`).
+    fn frameRecordSize(pt: PerThread) u64 {
+        if (!arch.current.has_frame_record) return 0;
+        return 2 * layout.pointerSize(pt.zcu);
+    }
+
+    /// Pushes `call`'s frame record below the caller's and returns its address, the call's frame
+    /// address. The record stores the caller's frame address, 0 for the first call, and then the
+    /// call's return address, as a frame pointer chain lays them out on the targets a session runs
+    /// on (see `std.debug.StackIterator.fp_to_bp_offset` and `fp_to_ra_offset`). Where calls don't
+    /// push a record, the frame address is the stack pointer at the call.
     fn pushFrame(self: *Interpreter, pt: PerThread, call: *const Call) Error!u64 {
         const line = self.line.?;
+        if (!arch.current.has_frame_record) return line.stack_pointer;
         const word_size = layout.pointerSize(pt.zcu);
-        const record_size = 2 * word_size;
+        const record_size = frameRecordSize(pt);
         const stack_id = try self.stackAllocation(pt);
         const stack_address = self.memory.get(stack_id).address;
         if (line.stack_pointer - stack_address < record_size) {

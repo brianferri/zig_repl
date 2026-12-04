@@ -35,6 +35,9 @@ pub const Architecture = struct {
     /// Whether code can read the return address its call leaves. Where it can't, `@returnAddress`
     /// is 0, and so is the return address a frame record stores.
     has_return_address: bool = true,
+    /// Whether a call pushes a frame record, the caller's frame address and the return address,
+    /// which a frame pointer chain walks (see `Interpreter.pushFrame`).
+    has_frame_record: bool = true,
 };
 
 /// The host architecture (see `Architecture`).
