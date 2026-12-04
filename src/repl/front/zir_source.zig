@@ -176,13 +176,7 @@ pub fn nodeExtent(tree: *const Ast, node: Ast.Node.Index) Ast.Span {
 }
 
 fn tokenSpan(tree: *const Ast, base: Ast.Node.Index, offset: Ast.TokenOffset) Ast.Span {
-    return tokenIndexSpan(tree, offset.toAbsolute(tree.firstToken(base)));
-}
-
-fn tokenIndexSpan(tree: *const Ast, token: Ast.TokenIndex) Ast.Span {
-    const start = tree.tokenStart(token);
-    const end: u32 = @intCast(start + tree.tokenSlice(token).len);
-    return .{ .start = start, .end = end, .main = start };
+    return tree.tokenToSpan(offset.toAbsolute(tree.firstToken(base)));
 }
 
 /// The token a `dbg_stmt` points at. Its line counts from the line of the declaration's first
@@ -200,15 +194,13 @@ fn lineColumnSpan(tree: *const Ast, base: Ast.Node.Index, position: Zir.Inst.Lin
     if (offset >= source.len) return null;
 
     const starts = tree.tokens.items(.start);
-    var low: usize = 0;
-    var high: usize = starts.len;
-    while (low < high) {
-        const middle = low + (high - low) / 2;
-        if (starts[middle] <= offset) low = middle + 1 else high = middle;
-    }
-    if (low == 0) return null;
-    const token: Ast.TokenIndex = @intCast(low - 1);
-    const token_span = tokenIndexSpan(tree, token);
+    const following = std.sort.upperBound(Ast.ByteOffset, starts, offset, orderOffset);
+    if (following == 0) return null;
+    const token_span = tree.tokenToSpan(@intCast(following - 1));
     if (offset >= token_span.end) return null;
     return token_span;
+}
+
+fn orderOffset(offset: usize, start: Ast.ByteOffset) std.math.Order {
+    return std.math.order(offset, start);
 }
