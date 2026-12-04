@@ -47,6 +47,7 @@ test "compliance: comments read as they do in a source file" {
         },
         .{ .src = &.{ "const y = 2; // two", "y" }, .want = compliance.want(@as(comptime_int, 2)) },
         .{ .src = &.{ "// a note", "3" }, .want = compliance.want(@as(comptime_int, 3)) },
+        .{ .src = &.{"1 + 2 // three"}, .want = compliance.want(@as(comptime_int, 3)) },
     });
     try compliance.expectDiagnostic(a, &.{"///"}, "unattached documentation comment");
 }

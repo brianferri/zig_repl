@@ -134,10 +134,11 @@ test "compliance: @inComptime holds in a comptime expression" {
     });
 }
 
-// A line's result type is `@TypeOf` the line in its function's prototype (see
-// `Session.evalExpr`), which is outside the function's scope.
-test "compliance: @returnAddress as a line is rejected" {
+test "compliance: a line runs in a function scope, so @returnAddress is valid there" {
     try compliance.check(a, &.{
-        .{ .src = &.{"@returnAddress()"}, .reject = true },
+        // ? The interpreter makes the line's call, so its return address is 0 (see
+        // `Interpreter.enterCall`).
+        .{ .src = &.{"@returnAddress()"}, .rendered = "0" },
+        .{ .src = &.{"@frameAddress() != 0"}, .rendered = "true" },
     });
 }

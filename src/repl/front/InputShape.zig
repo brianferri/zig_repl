@@ -1,34 +1,37 @@
 const std = @import("std");
+const Environment = @import("../env.zig").Environment;
 const assert = std.debug.assert;
 
 pub const Shape = enum { expression, declaration };
 
 /// The declarations an expression line is written as in a session's source, under a name of its
-/// own: a function returning the expression, whose body the compiler analyzes as runtime code with
-/// every comptime-known part computed, and a `comptime` block taking the function's address, which
-/// references the body for analysis (see `Sema.maybeQueueFuncBodyAnalysis`). The expression appears
-/// twice, as the function's result type (`@TypeOf`) and as what it returns.
+/// own: a function whose body passes the expression to the prelude's `capture`, which the compiler
+/// analyzes as runtime code with every comptime-known part computed, and a `comptime` block taking
+/// the function's address, which references the body for analysis (see
+/// `Sema.maybeQueueFuncBodyAnalysis`). The expression ends its own line, so a comment after it ends
+/// there too.
 pub const ExpressionSource = struct {
     text: [:0]u8,
-    /// Where the expression starts in `text`, in the result type and in the body.
-    expr_starts: [2]u32,
+    /// Where the expression starts in `text`.
+    expr_start: u32,
 
     pub fn init(
         gpa: std.mem.Allocator,
         name: []const u8,
         expr: []const u8,
     ) std.mem.Allocator.Error!ExpressionSource {
-        const head = try std.fmt.allocPrint(gpa, "pub fn {s}() @TypeOf(", .{name});
+        const head = try std.fmt.allocPrint(
+            gpa,
+            "pub fn {s}() void {{ @import(\"{s}\").capture(",
+            .{ name, Environment.repl_module_name },
+        );
         defer gpa.free(head);
-        const between = ") { return ";
-        const tail = try std.fmt.allocPrint(gpa, "; }}\ncomptime {{ _ = &{s}; }}\n", .{name});
+        const tail = try std.fmt.allocPrint(gpa, "\n); }}\ncomptime {{ _ = &{s}; }}\n", .{name});
         defer gpa.free(tail);
 
-        const pieces: []const []const u8 = &.{ head, expr, between, expr, tail };
+        const pieces: []const []const u8 = &.{ head, expr, tail };
         const text = try std.mem.concatWithSentinel(gpa, u8, pieces, 0);
-        const result_start: u32 = @intCast(head.len);
-        const body_start: u32 = @intCast(head.len + expr.len + between.len);
-        return .{ .text = text, .expr_starts = .{ result_start, body_start } };
+        return .{ .text = text, .expr_start = @intCast(head.len) };
     }
 
     pub fn deinit(source: *ExpressionSource, gpa: std.mem.Allocator) void {
@@ -36,18 +39,6 @@ pub const ExpressionSource = struct {
         source.* = undefined;
     }
 };
-
-/// The declarations an expression line whose result is comptime-only is written as, under `name`:
-/// a declaration's comptime initializer, and a `comptime` block referencing it, so the compiler
-/// analyzes it as it does any declaration a file references.
-pub fn comptimeExpressionSource(
-    gpa: std.mem.Allocator,
-    name: []const u8,
-    expr: []const u8,
-) std.mem.Allocator.Error![]u8 {
-    const format = "pub const {0s} = {1s};\ncomptime {{ _ = {0s}; }}\n";
-    return std.fmt.allocPrint(gpa, format, .{ name, expr });
-}
 
 /// The longest input a line may be, in bytes.
 pub const input_bytes_max: u32 = 16 * 1024;

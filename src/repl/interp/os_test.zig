@@ -260,17 +260,6 @@ test "@breakpoint ends the process with SIGTRAP when it isn't being debugged" {
     );
 }
 
-test "a line runs in a function scope, where @returnAddress and @frameAddress are valid" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
-    try compliance.check(a, &.{
-        // ? The interpreter makes the line's call, so its return address is 0 (see
-        // `Interpreter.enterCall`).
-        .{ .src = &.{"@returnAddress()"}, .rendered = "0" },
-        .{ .src = &.{"@frameAddress() != 0"}, .rendered = "true" },
-    });
-}
-
 test "unbounded recursion overflows the stack and ends the process with SIGSEGV" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
 

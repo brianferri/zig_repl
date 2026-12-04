@@ -1,6 +1,14 @@
 //! The `repl` module of every session: what the interpreter provides the program, which the
 //! session's root file imports as `@import("repl")`.
 
+/// Takes an expression line's value. The session writes an expression line as a function that
+/// passes the expression here (see `InputShape.ExpressionSource`), and the interpreter stores what
+/// the call passes as the line's value (see `interp.Interpreter.capture_func`).
+pub fn capture(value: anytype) void {
+    // ? An error can't be discarded, and its address can.
+    _ = &value;
+}
+
 /// The program's debug information, which the root file re-exports where `std.debug.SelfInfo`
 /// reads it. The interpreter runs the program, so it alone knows the function and source location
 /// each code address belongs to, and the program asks it through `resolveAddress`. Unwinding walks

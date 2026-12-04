@@ -1,5 +1,5 @@
 //! The host environment the session runs the compiler against: its `Io`, its cache and lib
-//! directories, and its analysis thread pool.
+//! directories, its analysis thread pool, and the `repl` module a line's source imports.
 //!
 //! `std.Io.Threaded` serves every target. On WASI it runs single threaded over the preview1
 //! syscalls; there the session uses one thread, and its directories come from the preopens the
@@ -30,6 +30,11 @@ else
 pub const Environment = struct {
     gpa: std.mem.Allocator,
     io_impl: std.Io.Threaded,
+
+    /// The name a line's source imports the prelude by (see `prelude.zig`), and the directory its
+    /// root file is written to in a compilation's source directory.
+    pub const repl_module_name = "repl";
+    const repl_module_root = "prelude.zig";
 
     pub fn init(gpa: std.mem.Allocator) Environment {
         return .{ .gpa = gpa, .io_impl = .init(gpa, .{}) };
@@ -95,6 +100,43 @@ pub const Environment = struct {
             .is_native_abi = target_query.isNativeAbi(),
             .is_explicit_dynamic_linker = target_query.dynamic_linker != null,
         };
+    }
+
+    /// Writes the prelude to a directory named `repl_module_name` in `source_dir`, a directory
+    /// relative to the global cache directory, and adds it to `root_mod`'s dependencies under that
+    /// name. The module inherits the root module's options, as `main.createModule` creates a
+    /// dependency.
+    pub fn addReplModule(
+        self: *Environment,
+        arena: std.mem.Allocator,
+        dirs: std.zig.Directories,
+        source_dir: []const u8,
+        root_mod: *compiler.Module,
+        config: compiler.Compilation.Config,
+    ) !void {
+        const cache = dirs.global_cache.handle;
+        const module_dir = try std.fs.path.join(arena, &.{ source_dir, repl_module_name });
+        try cache.createDirPath(self.io(), module_dir);
+        const module_path = try std.fs.path.join(arena, &.{ module_dir, repl_module_root });
+        var file = try cache.createFile(self.io(), module_path, .{ .truncate = true });
+        defer file.close(self.io());
+        var buffer: [256]u8 = undefined;
+        var writer = file.writer(self.io(), &buffer);
+        try writer.interface.writeAll(@embedFile("prelude.zig"));
+        try writer.interface.flush();
+
+        const repl_mod = try compiler.Module.create(arena, .{
+            .paths = .{
+                .root = .{ .root = .global_cache, .sub_path = module_dir },
+                .root_src_path = repl_module_root,
+            },
+            .fully_qualified_name = repl_module_name,
+            .cc_argv = &.{},
+            .inherited = .{},
+            .global = config,
+            .parent = root_mod,
+        });
+        try root_mod.deps.put(arena, repl_module_name, repl_mod);
     }
 
     pub fn directories(

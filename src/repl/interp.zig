@@ -147,6 +147,11 @@ pub const Interpreter = struct {
     stack: ?Memory.Allocation.Id = null,
     /// The running line's state, set while `run` is on the stack.
     line: ?*Line = null,
+    /// The prelude's generic `capture`, which the session sets once the prelude is analyzed. A call
+    /// to one of its instances doesn't run a body: it stores its argument as `captured`.
+    capture_func: Index = .none,
+    /// The value the last run passed to `capture_func`, null when it didn't pass one.
+    captured: ?Value = null,
 
     /// What a running line stores across its calls.
     const Line = struct {
@@ -247,6 +252,7 @@ pub const Interpreter = struct {
     /// when the next run starts. A run that fails puts back every global it wrote.
     pub fn run(self: *Interpreter, pt: PerThread, func: Index, args: []const Value) Error!Value {
         _ = self.arena.reset(.retain_capacity);
+        self.captured = null;
 
         const zcu = pt.zcu;
         const ip = &zcu.intern_pool;
@@ -2047,6 +2053,12 @@ pub const Interpreter = struct {
                 frame[@backingInt(inst)] = try self.callExtern(pt, air, ext, call.args, frame);
                 return null;
             },
+            .func => |func| if (func.generic_owner == self.capture_func) {
+                assert(self.capture_func != .none);
+                try self.capture(pt, func, call.args, frame);
+                frame[@backingInt(inst)] = try self.zeroBytes(0);
+                return null;
+            },
             else => {},
         }
 
@@ -2060,6 +2072,38 @@ pub const Interpreter = struct {
             arg_count += 1;
         }
         return .{ .call = .{ .func = callee, .args = args[0..arg_count] } };
+    }
+
+    /// Stores the value a call to `func`, an instance of `capture_func`, passes as `captured`. A
+    /// value of a comptime-only type is the instance's comptime argument, and one of a type with
+    /// one possible value isn't passed at all (see `airCall`); any other is the call's argument,
+    /// read back while the locals it may point to are still live (see `layout.read`).
+    fn capture(
+        self: *Interpreter,
+        pt: PerThread,
+        func: compiler.InternPool.Key.Func,
+        args: []const Air.Inst.Ref,
+        frame: []const Bytes,
+    ) Error!void {
+        const zcu = pt.zcu;
+        const ip = &zcu.intern_pool;
+        const comptime_args = func.comptime_args.get(ip);
+        assert(comptime_args.len == 1);
+
+        if (comptime_args[0] != .none) {
+            self.captured = .fromInterned(comptime_args[0]);
+            return;
+        }
+        const param_ty: Type = .fromInterned(zcu.typeToFunc(.fromInterned(func.ty)).?.param_types
+            .get(ip)[0]);
+        if (try param_ty.onePossibleValue(pt)) |value| {
+            self.captured = value;
+            return;
+        }
+        assert(args.len == 1);
+        var promoted: layout.Promoted = .empty;
+        const bytes = try self.operandBytes(pt, args[0], frame);
+        self.captured = try layout.read(self.context(pt), &promoted, param_ty, bytes, 0);
     }
 
     /// The function whose code is the allocation `id`, if it is a function's code.

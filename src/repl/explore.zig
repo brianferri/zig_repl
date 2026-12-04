@@ -45,14 +45,11 @@ pub const View = struct {
 const expression_name = "__repl_input";
 
 /// The source a snippet is parsed and compiled as, and the regions of it the snippet's bytes fill:
-/// its declarations, and its expression twice, as the function's body and as its result type (see
-/// `InputShape.ExpressionSource`).
+/// its declarations, and its expression (see `InputShape.ExpressionSource`).
 pub const Prepared = struct {
     src: [:0]u8,
-    regions_buffer: [3]View.Region,
+    regions_buffer: [2]View.Region,
     regions_len: u8,
-    /// The leading regions, which hold each of the snippet's bytes once.
-    syntax_regions_len: u8,
 
     pub fn deinit(prepared: *Prepared, gpa: std.mem.Allocator) void {
         gpa.free(prepared.src);
@@ -61,11 +58,6 @@ pub const Prepared = struct {
 
     pub fn view(prepared: *const Prepared) View {
         return .{ .regions = prepared.regions_buffer[0..prepared.regions_len] };
-    }
-
-    /// The regions the snippet's syntax tree is read from, so each of its nodes appears once.
-    pub fn syntaxView(prepared: *const Prepared) View {
-        return .{ .regions = prepared.regions_buffer[0..prepared.syntax_regions_len] };
     }
 };
 
@@ -85,13 +77,8 @@ pub fn prepare(gpa: std.mem.Allocator, snippet: []const u8) !Prepared {
                 .snippet = 0,
                 .len = @intCast(snippet.len),
             };
-            const regions_buffer: [3]View.Region = .{ region, undefined, undefined };
-            return .{
-                .src = src,
-                .regions_len = 1,
-                .syntax_regions_len = 1,
-                .regions_buffer = regions_buffer,
-            };
+            const regions_buffer: [2]View.Region = .{ region, undefined };
+            return .{ .src = src, .regions_len = 1, .regions_buffer = regions_buffer };
         },
     }
 }
@@ -110,13 +97,10 @@ fn prepareExpression(
     const pieces: []const []const u8 = &.{ decls, "\n", expression_source.text };
     const src = try std.mem.concatWithSentinel(gpa, u8, pieces, 0);
     const expression_at: u32 = @intCast(decls.len + 1);
-    const result_at = expression_at + expression_source.expr_starts[0];
-    const body_at = expression_at + expression_source.expr_starts[1];
-    const expr_len: u32 = @intCast(expr.len);
-    return .{ .src = src, .regions_len = 3, .syntax_regions_len = 2, .regions_buffer = .{
+    const body_at = expression_at + expression_source.expr_start;
+    return .{ .src = src, .regions_len = 2, .regions_buffer = .{
         .{ .source = 0, .snippet = decls_at, .len = @intCast(decls.len) },
-        .{ .source = body_at, .snippet = expr_at, .len = expr_len },
-        .{ .source = result_at, .snippet = expr_at, .len = expr_len },
+        .{ .source = body_at, .snippet = expr_at, .len = @intCast(expr.len) },
     } };
 }
 
@@ -155,7 +139,7 @@ fn emit(
 
     try json.objectField("ast");
     try json.beginArray();
-    try emitAst(gpa, &json, &tree, prepared.syntaxView());
+    try emitAst(gpa, &json, &tree, view);
     try json.endArray();
 
     try json.objectField("zir");

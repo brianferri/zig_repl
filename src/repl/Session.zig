@@ -41,13 +41,11 @@ const source_name = "session.zig";
 /// module, here the program's debug information (see `std.debug.SelfInfo`), and imports the lines'
 /// file, so the lines' namespace contains only what the lines declare.
 const root_name = "root.zig";
-const root_source = "pub const debug = @import(\"" ++ repl_module_name ++ "\").debug;\n" ++
-    "comptime { _ = @import(\"" ++ source_name ++ "\"); }\n";
-
-/// The `repl` module, which the root file imports as `@import("repl")`: the prelude, in a
-/// directory of that name in the session's source directory.
-const repl_module_name = "repl";
-const repl_module_root = "prelude.zig";
+const root_source = std.fmt.comptimePrint(
+    \\pub const debug = @import("{s}").debug;
+    \\comptime {{ _ = @import("{s}"); }}
+    \\
+, .{ Environment.repl_module_name, source_name });
 
 gpa: std.mem.Allocator,
 /// The directory the session grows its source file in, relative to the global cache directory.
@@ -138,9 +136,7 @@ pub fn reset(self: *Session) !void {
 
 /// Evaluates `expr` and returns its value. The line runs as a function body, where the compiler
 /// computes every comptime-known part as it does in any function, and the rest runs on the
-/// interpreter (see `evalRuntime` and `InputShape.ExpressionSource`). A line whose result is
-/// comptime-only, such as a type, doesn't have a runtime value, so its value comes from a
-/// declaration's comptime initializer (see `evalComptime`). Earlier declarations stay in
+/// interpreter (see `evalRuntime` and `InputShape.ExpressionSource`). Earlier declarations stay in
 /// scope, so `expr` may reference them; the update analyzes the body and every function it calls,
 /// and reports their errors as it does for any source file.
 pub fn evalExpr(self: *Session, expr: []const u8, diag: *std.Io.Writer) !Value {
@@ -155,20 +151,11 @@ pub fn evalExpr(self: *Session, expr: []const u8, diag: *std.Io.Writer) !Value {
     defer expression_source.deinit(self.gpa);
     try self.appendAndUpdate(expression_source.text);
 
-    const nav = try self.findNav(name) orelse return self.reject(mark, diag);
+    const nav = try self.findNav(source_name, name) orelse return self.reject(mark, diag);
     const fn_value = self.resolveNav(nav) catch |err| switch (err) {
         error.AnalysisFail => return self.reject(mark, diag),
         else => |other| return other,
     };
-    const fn_info = self.zcu().typeToFunc(fn_value.typeOf(self.zcu())).?;
-    const return_ty: Type = .fromInterned(fn_info.return_type);
-    if (return_ty.comptimeOnly(self.zcu())) {
-        // ? The function's address errors for a comptime-only result, and the comptime
-        // initializer reports the line's own errors.
-        try self.rollback(mark);
-        return self.evalComptime(name, expr, diag);
-    }
-
     self.reportErrors(diag) catch |err| {
         try self.rollback(mark);
         return err;
@@ -176,24 +163,9 @@ pub fn evalExpr(self: *Session, expr: []const u8, diag: *std.Io.Writer) !Value {
     return self.evalRuntime(fn_value, mark, diag);
 }
 
-/// Evaluates `expr` in a declaration's comptime scope, as the compiler evaluates a `const`
-/// initializer, and returns its value (see `InputShape.comptimeExpressionSource`). A compile error
-/// rejects the line, as it rejects the declaration in any source file.
-fn evalComptime(self: *Session, name: []const u8, expr: []const u8, diag: *std.Io.Writer) !Value {
-    const mark = self.source.items.len;
-    const const_decl = try InputShape.comptimeExpressionSource(self.gpa, name, expr);
-    defer self.gpa.free(const_decl);
-    try self.appendAndUpdate(const_decl);
-
-    const nav = try self.findNav(name) orelse return self.reject(mark, diag);
-    return self.resolveNav(nav) catch |err| switch (err) {
-        error.AnalysisFail => return self.reject(mark, diag),
-        else => |other| return other,
-    };
-}
-
-/// Runs the line's function, `fn_value`, on the interpreter and returns the value it yields. A run
-/// that stops rolls the line back, with why it stopped rendered to `diag`.
+/// Runs the line's function, `fn_value`, on the interpreter and returns the value it passes to the
+/// prelude's `capture`. A run that stops rolls the line back, with why it stopped rendered to
+/// `diag`.
 fn evalRuntime(self: *Session, fn_value: Value, mark: usize, diag: *std.Io.Writer) !Value {
     self.sink.end = 0;
     self.activate();
@@ -202,12 +174,14 @@ fn evalRuntime(self: *Session, fn_value: Value, mark: usize, diag: *std.Io.Write
         defer guard.release();
         break :run self.interpreter.run(guard.pt, fn_value.toIntern(), &.{});
     };
-    return result catch |err| {
+    _ = result catch |err| {
         try self.rollback(mark);
         if (err == error.OutOfMemory) return error.OutOfMemory;
         try self.reportRunFailure(err, diag);
         return error.AnalysisFailed;
     };
+    // ? The line's body passes its expression to `capture` before it returns.
+    return self.interpreter.captured.?;
 }
 
 /// The name the next line's declaration takes, unique among the session's lines.
@@ -325,10 +299,7 @@ fn standUp(self: *Session, zig_lib: []const u8, cache_dir: []const u8) !void {
 
     const environ_map = try Environment.environMap(arena);
     self.dirs = try self.env.directories(arena, zig_lib, cache_dir, environ_map);
-    const repl_module_dir = try std.fs.path.join(arena, &.{ self.source_dir, repl_module_name });
-    try self.dirs.global_cache.handle.createDirPath(io, repl_module_dir);
-    const repl_module_path = try std.fs.path.join(arena, &.{ repl_module_dir, repl_module_root });
-    try self.writeFile(repl_module_path, @embedFile("prelude.zig"));
+    try self.dirs.global_cache.handle.createDirPath(io, self.source_dir);
     const root_path = try std.fs.path.join(arena, &.{ self.source_dir, root_name });
     try self.writeFile(root_path, root_source);
     try self.writeSource();
@@ -370,19 +341,7 @@ fn standUp(self: *Session, zig_lib: []const u8, cache_dir: []const u8) !void {
         .global = config,
         .parent = null,
     });
-    // ? A dependency inherits the root module's options, as `main.createModule` creates one.
-    const repl_mod = try Module.create(arena, .{
-        .paths = .{
-            .root = .{ .root = .global_cache, .sub_path = repl_module_dir },
-            .root_src_path = repl_module_root,
-        },
-        .fully_qualified_name = repl_module_name,
-        .cc_argv = &.{},
-        .inherited = .{},
-        .global = config,
-        .parent = self.root_mod,
-    });
-    try self.root_mod.deps.put(arena, repl_module_name, repl_mod);
+    try self.env.addReplModule(arena, self.dirs, self.source_dir, self.root_mod, config);
 
     var create_diag: Compilation.CreateDiagnostic = undefined;
     self.comp = Compilation.create(self.gpa, arena, io, &create_diag, .{
@@ -415,23 +374,29 @@ fn standUp(self: *Session, zig_lib: []const u8, cache_dir: []const u8) !void {
     // ? No `@import` reaches the root file, so its root struct type is created here; the next
     // update analyzes its `comptime` block, which imports the lines' file.
     const file_index = self.zcu().module_roots.get(self.root_mod).?.unwrap().?;
-    var active = self.zcu().acquire();
-    defer active.release();
-    try active.pt.ensureFilePopulated(file_index);
+    {
+        var active = self.zcu().acquire();
+        defer active.release();
+        try active.pt.ensureFilePopulated(file_index);
+    }
+
+    // ? The prelude declares `capture` unless the REPL itself is broken.
+    const capture_nav = (try self.findNav(Environment.repl_module_name, "capture")).?;
+    self.interpreter.capture_func = (try self.resolveNav(capture_nav)).toIntern();
 }
 
-/// Finds the declaration named `name` in the public namespace of the lines' file, the file the root
-/// file imports as `source_name`.
-fn findNav(self: *Session, name: []const u8) !?InternPool.Nav.Index {
+/// Finds the declaration named `name` in the public namespace of the file the root file imports as
+/// `import_name`: the lines' file (`source_name`) or the prelude.
+fn findNav(self: *Session, import_name: []const u8, name: []const u8) !?InternPool.Nav.Index {
     const ip = &self.zcu().intern_pool;
     var active = self.zcu().acquire();
     defer active.release();
 
     const root_file_index = self.zcu().module_roots.get(self.root_mod).?.unwrap().?;
     const root_file = self.zcu().fileByIndex(root_file_index);
-    const imported = active.pt.doImport(root_file, source_name) catch |err| switch (err) {
+    const imported = active.pt.doImport(root_file, import_name) catch |err| switch (err) {
         error.OutOfMemory => |other| return other,
-        // ? The root file imports the lines' file by this name (see `root_source`).
+        // ? The root file imports both by these names (see `root_source`).
         error.ModuleNotFound, error.NonZigModule, error.IllegalZigImport => unreachable,
     };
     try active.pt.ensureFilePopulated(imported.file);
@@ -455,7 +420,7 @@ fn resolveNav(self: *Session, nav: InternPool.Nav.Index) !Value {
 
 /// Returns the folded value of the declaration named `name` in the root file.
 fn resolve(self: *Session, name: []const u8) !Value {
-    const nav = try self.findNav(name) orelse return error.DeclNotFound;
+    const nav = try self.findNav(source_name, name) orelse return error.DeclNotFound;
     return self.resolveNav(nav);
 }
 

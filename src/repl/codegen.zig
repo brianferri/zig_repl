@@ -18,8 +18,10 @@ const assert = std.debug.assert;
 const source_dir = "codegen_src";
 const source_path = source_dir ++ "/prog.zig";
 
-/// Compiles `source` for `target_query` and emits the binary to `out_path`. The analysis errors, if
-/// any, are rendered to `diag`; on success the caller reads `out_path` from the filesystem.
+/// Compiles `source` for `target_query` and emits the binary to `out_path`. The source may import
+/// the `repl` module, as a session's lines do (see `InputShape.ExpressionSource`). The analysis
+/// errors, if any, are rendered to `diag`; on success the caller reads `out_path` from the
+/// filesystem.
 pub fn compile(
     gpa: std.mem.Allocator,
     env: *Environment,
@@ -52,7 +54,7 @@ pub fn compile(
         try writer.interface.flush();
     }
 
-    try compileFile(
+    try compileRoot(
         gpa,
         env,
         zig_lib,
@@ -63,6 +65,7 @@ pub fn compile(
         std.fs.path.basename(source_path),
         out_path,
         diag,
+        true,
     );
 }
 
@@ -82,6 +85,36 @@ pub fn compileFile(
     root_src_path: []const u8,
     out_path: []const u8,
     diag: *std.Io.Writer,
+) !void {
+    try compileRoot(
+        gpa,
+        env,
+        zig_lib,
+        cache_dir,
+        target_query,
+        output_mode,
+        root_dir,
+        root_src_path,
+        out_path,
+        diag,
+        false,
+    );
+}
+
+/// `compileFile`, with the `repl` module written to `root_dir` and added to the root module's
+/// dependencies when `imports_repl` is set (see `Environment.addReplModule`).
+fn compileRoot(
+    gpa: std.mem.Allocator,
+    env: *Environment,
+    zig_lib: []const u8,
+    cache_dir: []const u8,
+    target_query: std.Target.Query,
+    output_mode: std.builtin.OutputMode,
+    root_dir: []const u8,
+    root_src_path: []const u8,
+    out_path: []const u8,
+    diag: *std.Io.Writer,
+    imports_repl: bool,
 ) !void {
     assert(root_dir.len > 0);
     assert(root_src_path.len > 0);
@@ -127,6 +160,7 @@ pub fn compileFile(
         .global = config,
         .parent = null,
     });
+    if (imports_repl) try env.addReplModule(arena, dirs, root_dir, root_mod, config);
 
     var create_diag: Compilation.CreateDiagnostic = undefined;
     const comp = Compilation.create(gpa, arena, io, &create_diag, .{
