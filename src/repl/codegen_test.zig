@@ -27,6 +27,7 @@ test "compiles a printing program (compiler_rt linked) to a wasm binary" {
     ,
         out_path,
         &diag,
+        .{},
     ) catch |err| {
         std.debug.print("codegen failed: {s}\n{s}\n", .{ @errorName(err), diag.buffered() });
         return err;

@@ -16,7 +16,7 @@ const Ast = std.zig.Ast;
 const Zir = std.zig.Zir;
 const Json = std.json.Stringify;
 
-const front = @import("front.zig");
+const front = @import("repl").front;
 const InputShape = front.InputShape;
 const zir_source = front.zir_source;
 

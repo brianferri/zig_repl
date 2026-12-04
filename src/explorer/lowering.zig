@@ -25,8 +25,10 @@ const InternPool = compiler.InternPool;
 const Sema = compiler.Sema;
 const Zcu = compiler.Zcu;
 const codegen = compiler.codegen;
-const air_source = @import("front.zig").air_source;
-const explore = @import("explore.zig");
+const core = @import("repl");
+const air_source = core.front.air_source;
+const air_bodies = core.front.air_bodies;
+const outline = @import("outline.zig");
 
 pub const x86_64 = @import("lowering/x86_64.zig");
 
@@ -129,7 +131,7 @@ pub const Lowering = struct {
 
     /// Moves every span from the compiled source to the snippet `view` maps it to, dropping a span
     /// outside the snippet.
-    pub fn translate(lowering: *Lowering, view: explore.View) void {
+    pub fn translate(lowering: *Lowering, view: outline.View) void {
         for (lowering.functions.items) |function| {
             for (function.air) |*row| row.span = translateSpan(view, row.span);
             for (function.mir) |*row| row.span = translateSpan(view, row.span);
@@ -138,7 +140,7 @@ pub const Lowering = struct {
     }
 };
 
-fn translateSpan(view: explore.View, span: ?Span) ?Span {
+fn translateSpan(view: outline.View, span: ?Span) ?Span {
     const found = span orelse return null;
     const moved = view.translate(.{ .start = found.lo, .end = found.hi }) orelse return null;
     return .{ .lo = moved.start, .hi = moved.end };
@@ -146,6 +148,15 @@ fn translateSpan(view: explore.View, span: ?Span) ?Span {
 
 /// The lowering the hooks add to while the explorer compiles its program, and null otherwise.
 pub var active: ?*Lowering = null;
+
+/// The hooks that record into `active` while the explorer compiles its program (see
+/// `codegen.compile`).
+pub const hooks: core.codegen.Hooks = .{
+    .capture = &capture,
+    .generated = &generated,
+    .mir_origin = mir_origin_hook,
+    .x86_64_added_inst = &x86_64.addedInst,
+};
 
 /// The MIR-origin hook, which records into `active` (see `codegen.mir_origin_hook`).
 pub const mir_origin_hook: codegen.MirOriginHook = .{
@@ -241,7 +252,7 @@ pub fn generated(
     };
 
     // ? Each backend generates its own MIR (see `codegen.AnyMir.tag`), and the explorer lowers
-    // for the backends listed here alone (see `wasm.replLower`).
+    // for the backends listed here alone (see `drivers.wasm.Repl.lower`).
     const target = &zcu.navFileScope(nav).mod.?.resolved_target.result;
     const events = mir_events.list.items;
     const backend_rows = switch (std.zig.compilerBackend(target, false)) {
@@ -349,7 +360,7 @@ fn airRows(
         });
 
         // ? Bodies go on the stack last first, so the first one is walked next.
-        const bodies = try instBodies(gpa, air, inst, tags[index]);
+        const bodies = try air_bodies.instBodies(gpa, air, inst, tags[index]);
         defer gpa.free(bodies);
         var body_index = bodies.len;
         while (body_index > 0) {
@@ -373,60 +384,6 @@ fn debugOnly(tag: Air.Inst.Tag) bool {
     return switch (tag) {
         .dbg_stmt, .dbg_empty_stmt, .dbg_var_ptr, .dbg_var_val, .dbg_arg_inline => true,
         else => false,
-    };
-}
-
-/// A body of an AIR instruction, and the name of the branch it is, for an instruction with more
-/// than one.
-pub const Body = struct {
-    label: ?[]const u8,
-    insts: []const Air.Inst.Index,
-};
-
-/// The bodies of `inst`, in the order `Air.Print` prints them.
-pub fn instBodies(
-    gpa: Allocator,
-    air: Air,
-    inst: Air.Inst.Index,
-    tag: Air.Inst.Tag,
-) Allocator.Error![]Body {
-    return switch (tag) {
-        .block => gpa.dupe(Body, &.{.{ .label = null, .insts = air.unwrapBlock(inst).body }}),
-        .loop => gpa.dupe(Body, &.{.{ .label = null, .insts = air.unwrapBlock(inst).body }}),
-        .dbg_inline_block => gpa.dupe(Body, &.{.{
-            .label = null,
-            .insts = air.unwrapDbgBlock(inst).body,
-        }}),
-        .@"try", .try_cold => gpa.dupe(Body, &.{.{
-            .label = null,
-            .insts = air.unwrapTry(inst).else_body,
-        }}),
-        .try_ptr, .try_ptr_cold => gpa.dupe(Body, &.{.{
-            .label = null,
-            .insts = air.unwrapTryPtr(inst).else_body,
-        }}),
-        .cond_br => cond_br: {
-            const cond_br = air.unwrapCondBr(inst);
-            break :cond_br gpa.dupe(Body, &.{
-                .{ .label = "then:", .insts = cond_br.then_body },
-                .{ .label = "else:", .insts = cond_br.else_body },
-            });
-        },
-        .switch_br, .loop_switch_br => switch_br: {
-            const switch_br = air.unwrapSwitch(inst);
-            var bodies: std.ArrayList(Body) = .empty;
-            errdefer bodies.deinit(gpa);
-            var cases = switch_br.iterateCases();
-            while (cases.next()) |case| {
-                try bodies.append(gpa, .{ .label = "case:", .insts = case.body });
-            }
-            const else_body = cases.elseBody();
-            if (else_body.len != 0) {
-                try bodies.append(gpa, .{ .label = "else:", .insts = else_body });
-            }
-            break :switch_br bodies.toOwnedSlice(gpa);
-        },
-        else => gpa.alloc(Body, 0),
     };
 }
 

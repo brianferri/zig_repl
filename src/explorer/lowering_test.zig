@@ -1,18 +1,17 @@
 const std = @import("std");
 const build_options = @import("build_options");
 
-const codegen = @import("codegen.zig");
-const interp = @import("interp.zig");
+const core = @import("repl");
+const codegen = core.codegen;
 const lowering = @import("lowering.zig");
-const Environment = @import("env.zig").Environment;
+const Environment = core.Environment;
 
 const testing = std.testing;
 
 const object_path = ".zig-cache/lowering_out.o";
 
-/// Compiles `source` for x86_64 with the hook recording into a fresh lowering.
+/// Compiles `source` for x86_64 with the hooks recording into a fresh lowering.
 fn lower(env: *Environment, source: []const u8) !lowering.Lowering {
-    interp.register();
     var recorded: lowering.Lowering = .init(testing.allocator);
     errdefer recorded.deinit();
     lowering.active = &recorded;
@@ -30,6 +29,7 @@ fn lower(env: *Environment, source: []const u8) !lowering.Lowering {
         source,
         object_path,
         &diag,
+        lowering.hooks,
     ) catch |err| {
         std.debug.print("codegen failed: {t}\n{s}\n", .{ err, diag.buffered() });
         return err;

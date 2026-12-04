@@ -12,6 +12,7 @@ const assert = std.debug.assert;
 const core = @import("repl");
 const Session = core.Session;
 const InputShape = core.front.InputShape;
+const explorer = @import("explorer");
 const wasm = @import("../wasm.zig");
 const Commands = wasm.commands;
 const LineInput = wasm.LineInput;
@@ -49,7 +50,7 @@ input_buffer: [input_bytes_max]u8 = undefined,
 result_buffer: [result_bytes_max]u8 = undefined,
 result_len: usize = 0,
 session: ?*Session = null,
-explorer: ?*Session = null,
+explorer_session: ?*Session = null,
 explorer_previews: u32 = 0,
 line_input: LineInput = undefined,
 
@@ -66,7 +67,7 @@ pub fn standUp(repl: *Repl) bool {
         writer.print("the session failed to start: {t}\n", .{err}) catch {};
         return false;
     };
-    repl.explorer = Session.init(gpa, zig_lib, cache_dir, explorer_dir) catch |err| {
+    repl.explorer_session = Session.init(gpa, zig_lib, cache_dir, explorer_dir) catch |err| {
         writer.print("the explorer's session failed to start: {t}\n", .{err}) catch {};
         repl_session.deinit();
         return false;
@@ -132,7 +133,7 @@ fn reportStop(writer: *std.Io.Writer, err: anyerror) void {
 /// only its own declarations and the REPL's session is untouched.
 pub fn preview(repl: *Repl, len: usize) void {
     repl.result_len = 0;
-    var active = repl.explorer orelse return;
+    var active = repl.explorer_session orelse return;
 
     var writer = std.Io.Writer.fixed(&repl.result_buffer);
     defer repl.result_len = writer.end;
@@ -141,13 +142,13 @@ pub fn preview(repl: *Repl, len: usize) void {
     assert(repl.explorer_previews <= explorer_previews_max);
     if (repl.explorer_previews == explorer_previews_max) {
         active.deinit();
-        repl.explorer = null;
+        repl.explorer_session = null;
         repl.explorer_previews = 0;
         active = Session.init(gpa, zig_lib, cache_dir, explorer_dir) catch |err| {
             writer.print("the explorer failed to restart: {t}\n", .{err}) catch {};
             return;
         };
-        repl.explorer = active;
+        repl.explorer_session = active;
     }
     repl.explorer_previews += 1;
 
@@ -173,20 +174,20 @@ pub fn outline(repl: *Repl, len: usize) void {
     var writer = std.Io.Writer.fixed(&repl.result_buffer);
     defer repl.result_len = writer.end;
     if (len > input_bytes_max) {
-        core.explore.emitEmpty(&writer, "input too long") catch {};
+        explorer.outline.emitEmpty(&writer, "input too long") catch {};
         return;
     }
     const input = std.mem.trim(u8, repl.input_buffer[0..len], " \t\r\n");
     if (input.len == 0) {
-        core.explore.emitEmpty(&writer, null) catch {};
+        explorer.outline.emitEmpty(&writer, null) catch {};
         return;
     }
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    core.explore.writeJson(arena.allocator(), input, &writer) catch |err| {
+    explorer.outline.writeJson(arena.allocator(), input, &writer) catch |err| {
         writer.end = 0;
-        core.explore.emitEmpty(&writer, @errorName(err)) catch {};
+        explorer.outline.emitEmpty(&writer, @errorName(err)) catch {};
     };
 }
 
@@ -256,8 +257,9 @@ pub fn compile(repl: *Repl, len: usize) bool {
 }
 
 /// Compiles the input for x86_64 as the explorer's outline lays it out (see
-/// `core.explore.prepare`), so its ZIR has the outline's indices, and writes each function's AIR,
-/// MIR and assembly to the result buffer as JSON with spans in the input (see `core.lowering`). A
+/// `explorer.outline.prepare`), so its ZIR has the outline's indices, and writes each function's
+/// AIR, MIR and assembly to the result buffer as JSON with spans in the input (see
+/// `explorer.lowering`). A
 /// trailing expression is a function of its own, as the session runs it; a lone expression lowers
 /// to an empty list. Returns false on a compile error, or a lowering larger than the result buffer,
 /// with the reason in the buffer.
@@ -276,16 +278,16 @@ pub fn lower(repl: *Repl, len: usize) bool {
         writer.print("input {s}\n", .{InputShape.nesting_depth_exceeded}) catch {};
         return false;
     }
-    var prepared = core.explore.prepare(gpa, input) catch |err| {
+    var prepared = explorer.outline.prepare(gpa, input) catch |err| {
         writer.print("internal error: {t}\n", .{err}) catch {};
         return false;
     };
     defer prepared.deinit(gpa);
-    var lowering: core.lowering.Lowering = .init(gpa);
+    var lowering: explorer.lowering.Lowering = .init(gpa);
     defer lowering.deinit();
     if (prepared.hasDeclarations()) {
-        core.lowering.active = &lowering;
-        defer core.lowering.active = null;
+        explorer.lowering.active = &lowering;
+        defer explorer.lowering.active = null;
         core.codegen.compile(
             gpa,
             &active.env,
@@ -296,6 +298,7 @@ pub fn lower(repl: *Repl, len: usize) bool {
             prepared.src,
             "out.o",
             &writer,
+            explorer.lowering.hooks,
         ) catch |err| switch (err) {
             // ? The compiler's diagnostics are in the result buffer.
             error.CompileFailed => return false,

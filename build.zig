@@ -115,6 +115,7 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     const test_step = b.step("test", "Run unit tests");
     const test_modules = [_]*std.Build.Module{
         modules.repl,
+        modules.explorer,
         modules.drivers,
         exe_module,
         modules.device,
@@ -131,9 +132,9 @@ pub fn build(b: *std.Build) void { // $ls root_id 1
     }
 }
 
-/// The REPL's modules and the device, terminal and editor modules its drivers compose, built for
-/// `target` against `compiler`. A wasm target builds them single threaded, as it builds the
-/// compiler (see `build.compiler.module`). `options` is the REPL's `build_options`, which the
+/// The REPL's modules and the explorer, device, terminal and editor modules its drivers compose,
+/// built for `target` against `compiler`. A wasm target builds them single threaded, as it builds
+/// the compiler (see `build.compiler.module`). `options` is the REPL's `build_options`, which the
 /// tests that stand up a session read the vendored standard library's path from. `zig_lib` is the
 /// vendored compiler's lib directory, whose musl tables the editor measures characters with (see
 /// `editor/codepoint_width.zig`).
@@ -146,6 +147,7 @@ fn createModules(
     zig_lib: std.Build.LazyPath,
 ) struct {
     repl: *std.Build.Module,
+    explorer: *std.Build.Module,
     device: *std.Build.Module,
     terminal: *std.Build.Module,
     editor: *std.Build.Module,
@@ -192,6 +194,17 @@ fn createModules(
             .root_source_file = zig_lib.path(b, b.fmt("libc/musl/src/ctype/{s}", .{table})),
         });
     }
+    const explorer = b.createModule(.{
+        .root_source_file = b.path("src/explorer.zig"),
+        .target = target,
+        .optimize = optimize,
+        .single_threaded = single_threaded,
+        .imports = &.{
+            .{ .name = "compiler", .module = compiler },
+            .{ .name = "repl", .module = repl },
+            .{ .name = "build_options", .module = options },
+        },
+    });
     const drivers = b.createModule(.{
         .root_source_file = b.path("src/drivers.zig"),
         .target = target,
@@ -200,6 +213,7 @@ fn createModules(
         .imports = &.{
             .{ .name = "compiler", .module = compiler },
             .{ .name = "repl", .module = repl },
+            .{ .name = "explorer", .module = explorer },
             .{ .name = "terminal", .module = terminal },
             .{ .name = "editor", .module = editor },
             .{ .name = "device", .module = device },
@@ -209,6 +223,7 @@ fn createModules(
 
     return .{
         .repl = repl,
+        .explorer = explorer,
         .device = device,
         .terminal = terminal,
         .editor = editor,

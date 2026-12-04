@@ -11,7 +11,7 @@ const compiler = @import("compiler");
 const os = @import("os.zig");
 const Body = @import("Body.zig");
 const air_source = @import("../front.zig").air_source;
-const lowering = @import("../lowering.zig");
+const air_bodies = @import("../front.zig").air_bodies;
 
 const Air = compiler.Air;
 const PerThread = compiler.Zcu.PerThread;
@@ -154,7 +154,7 @@ fn inlineBlocks(
     while (pending.pop()) |entry| {
         for (entry.body) |child| {
             parents[@backingInt(child)] = entry.owner;
-            const nested = try lowering.instBodies(arena, air.*, child, tags[@backingInt(child)]);
+            const nested = try air_bodies.instBodies(arena, air.*, child, tags[@backingInt(child)]);
             for (nested) |body| try pending.append(arena, .{ .body = body.insts, .owner = child });
         }
     }

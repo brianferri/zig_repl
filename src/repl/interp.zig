@@ -15,7 +15,6 @@
 
 const std = @import("std");
 const compiler = @import("compiler");
-const lowering = @import("lowering.zig");
 const layout = @import("interp/layout.zig");
 const arch = @import("interp/arch.zig");
 const os = @import("interp/os.zig");
@@ -87,31 +86,23 @@ const RunningBody = struct {
     position: u32 = 0,
 };
 
-/// Installs the body-capture hook, and the explorer's codegen hooks, which record only while a
-/// lowering is active (see `lowering.active`). The hooks are process-global, so they are set once.
+/// Installs the body-capture hook. The hook is process-global, so it is set once; a codegen
+/// compile replaces it with its own for that compile alone (see `codegen.Hooks`).
 pub fn register() void {
     compiler.Zcu.PerThread.air_capture_hook = &capture;
-    compiler.Zcu.PerThread.codegen_capture_hook = &lowering.generated;
-    compiler.codegen.mir_origin_hook = lowering.mir_origin_hook;
-    compiler.backends.x86_64.CodeGen.add_inst_hook = &lowering.x86_64.addedInst;
 }
 
 /// Takes a body the session's compilation analyzes. That compilation doesn't emit a binary, so the
-/// interpreter is the body's only consumer. Any other compilation in the process (a codegen
-/// compile) emits a binary, and its backend takes the body the hook leaves, on its own codegen task
-/// (see `Zcu.Feature.separate_thread`); the explorer's lowering reads it first (see `lowering`).
+/// interpreter is the body's only consumer.
 fn capture(
     pt: PerThread,
     func: Index,
     air: Air,
     air_origins: []const compiler.Sema.AirOrigin,
 ) error{OutOfMemory}!void {
-    const session_zcu: ?*compiler.Zcu = if (active) |interpreter| interpreter.zcu else null;
-    if (session_zcu != pt.zcu) {
-        std.debug.assert(pt.zcu.comp.bin_file != null); // ? its backend takes the body
-        return lowering.capture(pt, func, air, air_origins);
-    }
+    // ? A session points the hook at its interpreter before it analyzes (see `Session.activate`).
     const self = active.?;
+    assert(self.zcu == pt.zcu);
     const ip = &pt.zcu.intern_pool;
     // ? The compilation allocates the body and its liveness, and the interpreter frees them.
     std.debug.assert(self.gpa.ptr == pt.zcu.gpa.ptr and self.gpa.vtable == pt.zcu.gpa.vtable);
