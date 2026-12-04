@@ -1,5 +1,5 @@
 const std = @import("std");
-const compliance = @import("root.zig");
+const compliance = @import("../compliance.zig");
 
 const a = std.testing.allocator;
 
@@ -50,7 +50,10 @@ test "compliance: array index across awkward integer widths" {
     inline for (awkward) |bits| {
         try compliance.check(a, &.{
             .{
-                .src = &.{ std.fmt.comptimePrint("const a = [_]u{d}{{1, 0, 1}};", .{bits}), "a[0]" },
+                .src = &.{
+                    std.fmt.comptimePrint("const a = [_]u{d}{{1, 0, 1}};", .{bits}),
+                    "a[0]",
+                },
                 .want = compliance.want(@as(U(bits), 1)),
             },
         });
@@ -126,7 +129,10 @@ test "compliance: void and explicit tuple types" {
             }),
         },
         .{ .src = &.{"struct { i32, void }"}, .want = compliance.want(struct { i32, void }) },
-        .{ .src = &.{ "const x: struct { i32, f128, void } = .{ 420, 2.5, {} };", "x" }, .rendered = ".{ 420, 2.5, {} }" },
+        .{
+            .src = &.{ "const x: struct { i32, f128, void } = .{ 420, 2.5, {} };", "x" },
+            .rendered = ".{ 420, 2.5, {} }",
+        },
         // ? A declaration is analyzed when a line references it,
         // so each reads `x` to reach its error.
         .{ .src = &.{ "const x: struct { i32 } = .{ {} };", "x" }, .reject = true },
@@ -134,27 +140,45 @@ test "compliance: void and explicit tuple types" {
         .{ .src = &.{ "const x: struct { i32, f128 } = .{ 1 };", "x" }, .reject = true },
         .{ .src = &.{ "const x: struct { i32 } = .{ 1, 2 };", "x" }, .reject = true },
         // ? A tuple's comptime field doesn't take any runtime space.
-        .{ .src = &.{"@sizeOf(struct { u32, comptime i32 = 7 })"}, .want = compliance.want(@sizeOf(struct { u32, comptime i32 = 7 })) },
-        .{ .src = &.{"blk: { const T = struct { u32, comptime i32 = 7 }; const t: T = .{ 3, 7 }; break :blk t[1]; }"}, .want = compliance.want(blk: {
-            const T = struct { u32, comptime i32 = 7 };
-            const t: T = .{ 3, 7 };
-            break :blk t[1];
-        }) },
-        .{ .src = &.{"blk: { const T = struct { u32, i32 }; const t: T = .{ 3, 4 }; break :blk t[0] + t[1]; }"}, .want = compliance.want(blk: {
-            const T = struct { u32, i32 };
-            const t: T = .{ 3, 4 };
-            break :blk t[0] + t[1];
-        }) },
+        .{
+            .src = &.{"@sizeOf(struct { u32, comptime i32 = 7 })"},
+            .want = compliance.want(@sizeOf(struct { u32, comptime i32 = 7 })),
+        },
+        .{
+            .src = &.{
+                "blk: { const T = struct { u32, comptime i32 = 7 }; const t: T = .{ 3, 7 }; " ++
+                    "break :blk t[1]; }",
+            },
+            .want = compliance.want(blk: {
+                const T = struct { u32, comptime i32 = 7 };
+                const t: T = .{ 3, 7 };
+                break :blk t[1];
+            }),
+        },
+        .{
+            .src = &.{
+                "blk: { const T = struct { u32, i32 }; const t: T = .{ 3, 4 }; " ++
+                    "break :blk t[0] + t[1]; }",
+            },
+            .want = compliance.want(blk: {
+                const T = struct { u32, i32 };
+                const t: T = .{ 3, 4 };
+                break :blk t[0] + t[1];
+            }),
+        },
     });
 }
 
 test "compliance: prior decl used as a tuple element" {
     try compliance.check(a, &.{
         .{ .src = &.{ "const x = 7;", ".{ x, 2.5 }" }, .want = compliance.want(.{ 7, 2.5 }) },
-        .{ .src = &.{ "const y = 9;", "const t = .{ y, 2.5 };", "t[0]" }, .want = compliance.want(blk: {
-            const y = 9;
-            const t = .{ y, 2.5 };
-            break :blk t[0];
-        }) },
+        .{
+            .src = &.{ "const y = 9;", "const t = .{ y, 2.5 };", "t[0]" },
+            .want = compliance.want(blk: {
+                const y = 9;
+                const t = .{ y, 2.5 };
+                break :blk t[0];
+            }),
+        },
     });
 }

@@ -1,10 +1,10 @@
 const std = @import("std");
-const compliance = @import("root.zig");
+const compliance = @import("../compliance.zig");
 
 const a = std.testing.allocator;
 
-// A `u8` array or slice renders as `@compileLog` prints it: a quoted, escaped string, with a slice's
-// `[0..len]` range, where `{any}` prints a byte list -- hence `.rendered`.
+// A `u8` array or slice renders as `@compileLog` prints it: a quoted, escaped string, with a
+// slice's `[0..len]` range, where `{any}` prints a byte list -- hence `.rendered`.
 test "compliance: u8 arrays and slices render as strings" {
     try compliance.check(a, &.{
         .{ .src = &.{"\"hi\""}, .rendered = "\"hi\"" },
@@ -24,19 +24,35 @@ test "compliance: u8 arrays and slices render as strings" {
     });
 }
 
-// A line is a container-level initializer, so a `var` in it is a comptime var, and a value that points
-// into one cannot be the line's value ("global variable contains reference to comptime var").
+// A `var` in a comptime expression is a comptime var, and a value that points into one can't leave
+// comptime ("runtime value contains reference to comptime var").
 test "compliance: a slice of a comptime var is rejected as a line's value" {
     try compliance.check(a, &.{
-        .{ .src = &.{"blk: { var arr = [_]u8{ 104, 105 }; break :blk arr[0..2]; }"}, .reject = true },
-        .{ .src = &.{"blk: { var arr = [_]u8{ 104, 105 }; arr[0] = 72; break :blk arr[0..2]; }"}, .reject = true },
-        .{ .src = &.{"blk: { var arr = [_]u8{ 1, 2, 3 }; const s: []u8 = &arr; break :blk s; }"}, .reject = true },
-        .{ .src = &.{"blk: { var xs = [_]u32{ 10, 20, 30 }; break :blk xs[1..3]; }"}, .reject = true },
+        .{
+            .src = &.{"comptime blk: { var arr = [_]u8{ 104, 105 }; break :blk arr[0..2]; }"},
+            .reject = true,
+        },
+        .{
+            .src = &.{
+                "comptime blk: { var arr = [_]u8{ 104, 105 }; arr[0] = 72; break :blk arr[0..2]; }",
+            },
+            .reject = true,
+        },
+        .{
+            .src = &.{
+                "comptime blk: { var arr = [_]u8{ 1, 2, 3 }; const s: []u8 = &arr; break :blk s; }",
+            },
+            .reject = true,
+        },
+        .{
+            .src = &.{"comptime blk: { var xs = [_]u32{ 10, 20, 30 }; break :blk xs[1..3]; }"},
+            .reject = true,
+        },
     });
 }
 
-// Floats render through `{d}` with no trailing `.0`. `.rendered` is used because `{any}` switches to
-// scientific notation for large magnitudes.
+// Floats render through `{d}` with no trailing `.0`. `.rendered` is used because `{any}` switches
+// to scientific notation for large magnitudes.
 test "compliance: floats render like the compiler's value printer" {
     try compliance.check(a, &.{
         .{ .src = &.{"@as(f64, 4.0)"}, .rendered = "4" },

@@ -1,5 +1,5 @@
 const std = @import("std");
-const compliance = @import("root.zig");
+const compliance = @import("../compliance.zig");
 
 const a = std.testing.allocator;
 
@@ -48,9 +48,18 @@ test "compliance: fixed-width int arithmetic and peer resolution" {
 test "compliance: @divCeil rounds toward positive infinity" {
     try compliance.check(a, &.{
         .{ .src = &.{"@divCeil(7, 2)"}, .want = compliance.want(@divCeil(7, 2)) },
-        .{ .src = &.{"@divCeil(@as(i32, -7), 2)"}, .want = compliance.want(@divCeil(@as(i32, -7), 2)) },
-        .{ .src = &.{"@divCeil(@as(f32, 7.0), 2.0)"}, .want = compliance.want(@divCeil(@as(f32, 7.0), 2.0)) },
-        .{ .src = &.{"@divCeil(@as(i32, 8), 4)"}, .want = compliance.want(@divCeil(@as(i32, 8), 4)) },
+        .{
+            .src = &.{"@divCeil(@as(i32, -7), 2)"},
+            .want = compliance.want(@divCeil(@as(i32, -7), 2)),
+        },
+        .{
+            .src = &.{"@divCeil(@as(f32, 7.0), 2.0)"},
+            .want = compliance.want(@divCeil(@as(f32, 7.0), 2.0)),
+        },
+        .{
+            .src = &.{"@divCeil(@as(i32, 8), 4)"},
+            .want = compliance.want(@divCeil(@as(i32, 8), 4)),
+        },
     });
 }
 
@@ -113,28 +122,54 @@ test "compliance: saturating shift requires integer operands" {
 test "compliance: vector arithmetic is lane-wise" {
     try compliance.check(a, &.{
         .{
-            .src = &.{"@as(@Vector(4, i32), .{ 1, 2, 3, 4 }) + @as(@Vector(4, i32), .{ 10, 20, 30, 40 })"},
-            .want = compliance.want(@as(@Vector(4, i32), .{ 1, 2, 3, 4 }) + @as(@Vector(4, i32), .{ 10, 20, 30, 40 })),
+            .src = &.{
+                "@as(@Vector(4, i32), .{ 1, 2, 3, 4 }) + @as(@Vector(4, i32), .{ 10, 20, 30, 40 })",
+            },
+            .want = compliance.want(
+                @as(@Vector(4, i32), .{ 1, 2, 3, 4 }) + @as(@Vector(4, i32), .{ 10, 20, 30, 40 }),
+            ),
         },
         .{
-            .src = &.{"@as(@Vector(4, i32), .{ 10, 20, 30, 40 }) - @as(@Vector(4, i32), .{ 1, 2, 3, 4 })"},
-            .want = compliance.want(@as(@Vector(4, i32), .{ 10, 20, 30, 40 }) - @as(@Vector(4, i32), .{ 1, 2, 3, 4 })),
+            .src = &.{
+                "@as(@Vector(4, i32), .{ 10, 20, 30, 40 }) - @as(@Vector(4, i32), .{ 1, 2, 3, 4 })",
+            },
+            .want = compliance.want(
+                @as(@Vector(4, i32), .{ 10, 20, 30, 40 }) - @as(@Vector(4, i32), .{ 1, 2, 3, 4 }),
+            ),
         },
         .{
-            .src = &.{"@as(@Vector(4, i32), .{ 1, 2, 3, 4 }) * @as(@Vector(4, i32), .{ 2, 3, 4, 5 })"},
-            .want = compliance.want(@as(@Vector(4, i32), .{ 1, 2, 3, 4 }) * @as(@Vector(4, i32), .{ 2, 3, 4, 5 })),
+            .src = &.{
+                "@as(@Vector(4, i32), .{ 1, 2, 3, 4 }) * @as(@Vector(4, i32), .{ 2, 3, 4, 5 })",
+            },
+            .want = compliance.want(
+                @as(@Vector(4, i32), .{ 1, 2, 3, 4 }) * @as(@Vector(4, i32), .{ 2, 3, 4, 5 }),
+            ),
         },
         .{
-            .src = &.{"@as(@Vector(4, u8), .{ 12, 10, 255, 15 }) & @as(@Vector(4, u8), .{ 10, 6, 15, 255 })"},
-            .want = compliance.want(@as(@Vector(4, u8), .{ 12, 10, 255, 15 }) & @as(@Vector(4, u8), .{ 10, 6, 15, 255 })),
+            .src = &.{
+                "@as(@Vector(4, u8), .{ 12, 10, 255, 15 }) & " ++
+                    "@as(@Vector(4, u8), .{ 10, 6, 15, 255 })",
+            },
+            .want = compliance.want(
+                @as(@Vector(4, u8), .{ 12, 10, 255, 15 }) &
+                    @as(@Vector(4, u8), .{ 10, 6, 15, 255 }),
+            ),
         },
         .{
-            .src = &.{"@as(@Vector(4, u8), .{ 100, 200, 50, 25 }) ^ @as(@Vector(4, u8), .{ 1, 2, 3, 4 })"},
-            .want = compliance.want(@as(@Vector(4, u8), .{ 100, 200, 50, 25 }) ^ @as(@Vector(4, u8), .{ 1, 2, 3, 4 })),
+            .src = &.{
+                "@as(@Vector(4, u8), .{ 100, 200, 50, 25 }) ^ @as(@Vector(4, u8), .{ 1, 2, 3, 4 })",
+            },
+            .want = compliance.want(
+                @as(@Vector(4, u8), .{ 100, 200, 50, 25 }) ^ @as(@Vector(4, u8), .{ 1, 2, 3, 4 }),
+            ),
         },
         .{
-            .src = &.{"@as(@Vector(4, u8), .{ 1, 2, 4, 8 }) << @as(@Vector(4, u3), .{ 1, 2, 3, 0 })"},
-            .want = compliance.want(@as(@Vector(4, u8), .{ 1, 2, 4, 8 }) << @as(@Vector(4, u3), .{ 1, 2, 3, 0 })),
+            .src = &.{
+                "@as(@Vector(4, u8), .{ 1, 2, 4, 8 }) << @as(@Vector(4, u3), .{ 1, 2, 3, 0 })",
+            },
+            .want = compliance.want(
+                @as(@Vector(4, u8), .{ 1, 2, 4, 8 }) << @as(@Vector(4, u3), .{ 1, 2, 3, 0 }),
+            ),
         },
         .{
             .src = &.{"-@as(@Vector(2, i32), .{ 1, -2 })"},
@@ -170,8 +205,12 @@ test "compliance: @min/@max fold and refine the result type" {
             .want = compliance.want(@TypeOf(@max(@as(u32, 5), @as(i64, -3)))),
         },
         .{
-            .src = &.{"@min(@as(@Vector(3, i32), .{ 1, 5, 2 }), @as(@Vector(3, i32), .{ 4, 2, 3 }))"},
-            .want = compliance.want(@min(@as(@Vector(3, i32), .{ 1, 5, 2 }), @as(@Vector(3, i32), .{ 4, 2, 3 }))),
+            .src = &.{
+                "@min(@as(@Vector(3, i32), .{ 1, 5, 2 }), @as(@Vector(3, i32), .{ 4, 2, 3 }))",
+            },
+            .want = compliance.want(
+                @min(@as(@Vector(3, i32), .{ 1, 5, 2 }), @as(@Vector(3, i32), .{ 4, 2, 3 })),
+            ),
         },
     });
 }
@@ -203,8 +242,17 @@ test "compliance: variadic @min/@max fold three or more operands" {
             .want = compliance.want(@TypeOf(@min(@as(u8, 200), @as(u8, 100), @as(u8, 50)))),
         },
         .{
-            .src = &.{"@min(@as(@Vector(2, i32), .{ 1, 5 }), @as(@Vector(2, i32), .{ 4, 2 }), @as(@Vector(2, i32), .{ 3, 9 }))"},
-            .want = compliance.want(@min(@as(@Vector(2, i32), .{ 1, 5 }), @as(@Vector(2, i32), .{ 4, 2 }), @as(@Vector(2, i32), .{ 3, 9 }))),
+            .src = &.{
+                "@min(@as(@Vector(2, i32), .{ 1, 5 }), @as(@Vector(2, i32), .{ 4, 2 }), " ++
+                    "@as(@Vector(2, i32), .{ 3, 9 }))",
+            },
+            .want = compliance.want(
+                @min(
+                    @as(@Vector(2, i32), .{ 1, 5 }),
+                    @as(@Vector(2, i32), .{ 4, 2 }),
+                    @as(@Vector(2, i32), .{ 3, 9 }),
+                ),
+            ),
         },
     });
 }
@@ -254,7 +302,9 @@ test "compliance: @mulAdd fuses multiply-add" {
         },
         .{
             .src = &.{"@mulAdd(@Vector(2, f32), .{ 2.0, 3.0 }, .{ 4.0, 5.0 }, .{ 1.0, 1.0 })[1]"},
-            .want = compliance.want(@mulAdd(@Vector(2, f32), .{ 2.0, 3.0 }, .{ 4.0, 5.0 }, .{ 1.0, 1.0 })[1]),
+            .want = compliance.want(
+                @mulAdd(@Vector(2, f32), .{ 2.0, 3.0 }, .{ 4.0, 5.0 }, .{ 1.0, 1.0 })[1],
+            ),
         },
         // ! `zirMulAdd` guards the second multiplicand and the addend for `undefined`, and leaves
         // the first unguarded, so an undefined first multiplicand reaches `Value.toFloat`, which

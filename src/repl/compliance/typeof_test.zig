@@ -1,5 +1,5 @@
 const std = @import("std");
-const compliance = @import("root.zig");
+const compliance = @import("../compliance.zig");
 
 const a = std.testing.allocator;
 
@@ -10,16 +10,25 @@ test "compliance: @TypeOf reports the resolved type" {
         .{ .src = &.{"@TypeOf(1)"}, .want = compliance.want(@TypeOf(1)) },
         .{ .src = &.{"@TypeOf(@as(i32, -5))"}, .want = compliance.want(@TypeOf(@as(i32, -5))) },
         .{ .src = &.{"@TypeOf(1 + 2)"}, .want = compliance.want(@TypeOf(1 + 2)) },
-        .{ .src = &.{"@TypeOf(@as(u8, 1) + @as(u16, 2))"}, .want = compliance.want(@TypeOf(@as(u8, 1) + @as(u16, 2))) },
+        .{
+            .src = &.{"@TypeOf(@as(u8, 1) + @as(u16, 2))"},
+            .want = compliance.want(@TypeOf(@as(u8, 1) + @as(u16, 2))),
+        },
         .{ .src = &.{"@TypeOf(1.5)"}, .want = compliance.want(@TypeOf(1.5)) },
         .{ .src = &.{"@TypeOf(@as(f32, 1.5))"}, .want = compliance.want(@TypeOf(@as(f32, 1.5))) },
         .{ .src = &.{"@TypeOf(true and false)"}, .want = compliance.want(@TypeOf(true and false)) },
-        .{ .src = &.{"@TypeOf(if (true) @as(u32, 1) else @as(u32, 0))"}, .want = compliance.want(@TypeOf(if (true) @as(u32, 1) else @as(u32, 0))) },
+        .{
+            .src = &.{"@TypeOf(if (true) @as(u32, 1) else @as(u32, 0))"},
+            .want = compliance.want(@TypeOf(if (true) @as(u32, 1) else @as(u32, 0))),
+        },
         .{ .src = &.{"@TypeOf({})"}, .want = compliance.want(@TypeOf({})) },
-        .{ .src = &.{"@TypeOf(switch (1) { 0 => @as(u8, 10), else => @as(u8, 20) })"}, .want = compliance.want(@TypeOf(switch (1) {
-            0 => @as(u8, 10),
-            else => @as(u8, 20),
-        })) },
+        .{
+            .src = &.{"@TypeOf(switch (1) { 0 => @as(u8, 10), else => @as(u8, 20) })"},
+            .want = compliance.want(@TypeOf(switch (1) {
+                0 => @as(u8, 10),
+                else => @as(u8, 20),
+            })),
+        },
         .{
             .src = &.{ "fn foo() void {}", "@TypeOf(foo)" },
             .want = compliance.want(fn () void),
@@ -44,7 +53,9 @@ test "compliance: type and bool equality compare by identity" {
         .{ .src = &.{"u8 == u16"}, .want = compliance.want(u8 == u16) },
         .{ .src = &.{"u8 != u16"}, .want = compliance.want(u8 != u16) },
         .{
-            .src = &.{"blk: { const x: u8 = 1; const y: u8 = 2; break :blk @TypeOf(x) == @TypeOf(y); }"},
+            .src = &.{
+                "blk: { const x: u8 = 1; const y: u8 = 2; break :blk @TypeOf(x) == @TypeOf(y); }",
+            },
             .want = compliance.want(blk: {
                 const x: u8 = 1;
                 const y: u8 = 2;
@@ -52,7 +63,9 @@ test "compliance: type and bool equality compare by identity" {
             }),
         },
         .{
-            .src = &.{"blk: { const x: u8 = 1; const y: u16 = 2; break :blk @TypeOf(x) == @TypeOf(y); }"},
+            .src = &.{
+                "blk: { const x: u8 = 1; const y: u16 = 2; break :blk @TypeOf(x) == @TypeOf(y); }",
+            },
             .want = compliance.want(blk: {
                 const x: u8 = 1;
                 const y: u16 = 2;
