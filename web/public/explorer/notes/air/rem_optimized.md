@@ -11,7 +11,7 @@ selects.
 picks it for `@rem` when the operands are floats and the scope's float mode is `.optimized` (see
 [`airTag`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L14535)).
 In that mode a float divisor of zero is illegal behavior, and with runtime safety on, Sema checks
-for it ahead of the division. Integer operands keep `rem` in either mode.
+for it ahead of the division. Integer operands get `rem` in either mode.
 
 Compile-time evaluation operates in strict mode (see
 [Floating Point Operations](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L1123)),

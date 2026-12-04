@@ -16,7 +16,7 @@ A.2.4.4, page A-5).
 Bits 5:4 of the immediate select which products enter the sum, and bits 1:0 select which
 elements of the destination receive it; the others are set to zero.
 
-For `vdppd xmm1, xmm2, xmm3, 32h`, lane 0 on the right, bits 5:4 (11b) keep both products and
+For `vdppd xmm1, xmm2, xmm3, 32h`, lane 0 on the right, bits 5:4 (11b) include both products and
 bits 1:0 (10b) send their sum, 8 + 15 = 23, to lane 1 only:
 
 ```

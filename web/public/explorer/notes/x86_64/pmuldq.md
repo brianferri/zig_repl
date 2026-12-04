@@ -30,4 +30,4 @@ multiply, so -2 x 3 is -6 across the whole quadword.
 
 - [`vpmuldq`](vpmuldq.md) -- the VEX form.
 - [`pmuludq`](pmuludq.md) -- the unsigned version.
-- [`pmulld`](pmulld.md) -- multiplies all four doublewords, keeping the low halves.
+- [`pmulld`](pmulld.md) -- multiplies all four doublewords and stores the low halves.

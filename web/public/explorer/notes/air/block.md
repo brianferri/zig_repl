@@ -7,7 +7,7 @@
 > tag's data.
 
 From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air.zig#L342).
-It keeps the name of the ZIR instruction `block`, which
+It is named after the ZIR instruction `block`, which
 [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L5190)
 analyzes into this one.
 

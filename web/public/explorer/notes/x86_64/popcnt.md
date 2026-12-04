@@ -30,7 +30,7 @@ rcx               0xff  0x00  0xff  0x00  0xff  0x00  0xff  0x00
 bits set             8     0     8     0     8     0     8     0
 ```
 
-Four bytes hold 8 set bits each and the other four hold none, so `rax` is 32.
+Four bytes have 8 set bits each and the other four have none, so `rax` is 32.
 
 ## Related
 

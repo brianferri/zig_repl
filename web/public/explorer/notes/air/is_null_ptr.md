@@ -6,7 +6,7 @@ From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00b
 The name is [`is_null`](is_null.md) plus `ptr`, for the pointer the operand is; the doc comment
 gives its type.
 
-It answers whether the optional the operand points to holds `null`, reading through the pointer.
+It returns whether the optional the operand points to is `null`, reading through the pointer.
 At this commit neither Sema nor Legalize emits it: Sema tests optionals through pointers with
 [`is_non_null_ptr`](is_non_null_ptr.md).
 

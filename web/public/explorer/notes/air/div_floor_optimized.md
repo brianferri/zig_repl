@@ -11,7 +11,7 @@ selects.
 picks it for `@divFloor` when the operands are floats and the scope's float mode is `.optimized`;
 [`airTag`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L14535)
 makes that choice.
-Integer operands keep `div_floor` in either mode.
+Integer operands get `div_floor` in either mode.
 
 Compile-time evaluation operates in strict mode (see
 [Floating Point Operations](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L1123)),

@@ -25,8 +25,8 @@ xmm3       0    50     0   -50    -1     9     0    -1
 xmm1       0    -7     0     7  3000   500     0  -500
 ```
 
-A negative control negates (word 0), a zero control gives 0 (word 1), and a positive control keeps
-the word (word 2).
+A negative control negates (word 0), a zero control gives 0 (word 1), and a positive control
+preserves the word (word 2).
 
 ## Related
 

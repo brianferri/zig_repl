@@ -8,7 +8,7 @@ The name is the builtin's, [`@atomicLoad`](https://codeberg.org/brianferri/zig/s
 which "atomically dereferences a pointer to a `T` and returns the value"; [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L23728)
 turns it into this one for a runtime pointer.
 
-The instruction's data holds the pointer and the memory ordering, a `std.lang.AtomicOrder`. At
+The instruction's data contains the pointer and the memory ordering, a `std.lang.AtomicOrder`. At
 compile time it reads the value like a plain load:
 
 ```zig

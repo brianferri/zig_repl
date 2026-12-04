@@ -34,7 +34,7 @@ ecx                            0xffffffff
 mul ecx           0xfffffffe   0x00000001
 ```
 
-`edx:eax` holds 0xfffffffe_00000001. The upper half isn't 0, so CF and OF are set.
+`edx:eax` contains 0xfffffffe_00000001. The upper half isn't 0, so CF and OF are set.
 
 ## Related
 

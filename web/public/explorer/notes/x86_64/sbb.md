@@ -47,7 +47,7 @@ sbb ah, ch         0x12           0x16 - 0x03 - CF
 ```
 
 0x10 - 0x20 borrows, which leaves 0xf0 in `al` and 1 in CF; SBB subtracts that borrow from the high
-bytes, so `ax` holds the whole difference, 0x12f0.
+bytes, so `ax` contains the whole difference, 0x12f0.
 
 ## Related
 

@@ -21,8 +21,8 @@ rax                       9007199254740993
 xmm1                 6.5  9007199254740992
 ```
 
-Only the low double changes, and the high one keeps what xmm1 held. 2^53 + 1 needs 54 significant
-bits, one more than a double holds, so it rounds to the even neighbor.
+Only the low double changes, and the high one of xmm1 is unchanged. 2^53 + 1 needs 54 significant
+bits, one more than a double has, so it rounds to the even neighbor.
 
 ## Related
 

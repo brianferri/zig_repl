@@ -29,7 +29,7 @@ instruction                 x's memory  result
 %12!= ret(%10!)
 ```
 
-Each `load` returns what the memory holds at that point: 1 before the `store` of 42, 42 after
+Each `load` returns what the memory contains at that point: 1 before the `store` of 42, 42 after
 it. At compile time a read of a `var` yields its current value:
 
 ```zig

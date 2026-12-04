@@ -13,7 +13,7 @@ The name is the keyword: the [`try`](https://codeberg.org/brianferri/zig/src/com
 expression becomes one, through the ZIR instruction `try` that [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L17849)
 analyzes. The tag is declared `@"try"` because `try` is a keyword.
 
-The error body holds what runs before the function returns the error, such as the `errdefer`s in
+The error body contains what runs before the function returns the error, such as the `errdefer`s in
 scope. When that body is cold, for example because an `errdefer` calls `@panic`, Sema emits
 [`try_cold`](try_cold.md).
 

@@ -47,7 +47,7 @@ adc ah, ch         0x16           0x12 + 0x03 + CF
 ```
 
 The low bytes add up to 0x110, which leaves 0x10 in `al` and 1 in CF; ADC adds that carry into the
-high bytes, so `ax` holds the whole sum, 0x1610.
+high bytes, so `ax` contains the whole sum, 0x1610.
 
 ## Related
 

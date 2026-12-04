@@ -30,7 +30,7 @@ m32                       m0
 xmm1           0   0   0  m0
 ```
 
-The register form keeps lanes 1 to 3 of `xmm1`; the load overwrites all four lanes.
+The register form leaves lanes 1 to 3 of `xmm1` unchanged; the load overwrites all four lanes.
 
 ## Related
 

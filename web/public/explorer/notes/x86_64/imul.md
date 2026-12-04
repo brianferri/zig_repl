@@ -29,7 +29,7 @@ Multiply and doesn't spell out the I.
 The one-operand form stores the whole product, twice the operand size. The two- and
 three-operand forms store only the low half, and the entry says they "may also be used with
 unsigned operands because the lower half of the product is the same regardless if the operands are
-signed or unsigned". Zig's wrapping `*%` keeps that low half:
+signed or unsigned". Zig's wrapping `*%` returns that low half:
 
 ```zig
 .{ @as(u8, 200) *% 3, @as(u8, @bitCast(@as(i8, -56) *% 3)) }

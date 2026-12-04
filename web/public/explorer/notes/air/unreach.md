@@ -13,7 +13,7 @@ to the panic handler.
 
 Sema also emits it where analysis proved control can't arrive: after a call to a `noreturn`
 function when it skips the safety check there, for a comptime-known `null` unwrapped with safety
-off, for an access to a union field whose type can't hold a value, and as the else prong of
+off, for an access to a union field whose type can't have a value, and as the else prong of
 switches it builds itself. At compile time,
 reaching `unreachable` is an error:
 

@@ -27,6 +27,6 @@ to 3: `eax` is 0x0f.
 
 ## Related
 
-- [`blsi`](blsi.md) -- keeps only the lowest set bit.
+- [`blsi`](blsi.md) -- leaves only the lowest set bit.
 - [`blsr`](blsr.md) -- clears the lowest set bit.
 - [`bzhi`](bzhi.md) -- zeroes the bits from a position upward.

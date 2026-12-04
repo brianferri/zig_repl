@@ -7,12 +7,12 @@
 > load this tag's data.
 
 From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air.zig#L350).
-It keeps the name of the ZIR instruction `loop`, which
+It is named after the ZIR instruction `loop`, which
 [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L5102)
 analyzes into this one.
 
 [AstGen](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/lib/std/zig/AstGen.zig#L6460)
-turns a `while` or a `for` into a ZIR `loop` whose body is a block holding the condition and a
+turns a `while` or a `for` into a ZIR `loop` whose body is a block containing the condition and a
 `condbr`, followed by `repeat`. The taken branch runs the loop body and breaks out of the
 condition block; the other branch breaks out of the loop itself. A `for` tests its index against
 the length with `cmp_lt`.

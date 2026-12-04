@@ -19,7 +19,7 @@ blk: { var r: anyerror!struct { a: u8 } = error.Oops; r = .{ .a = 3 }; break :bl
 ## Related
 
 - [`unwrap_errunion_payload_ptr`](unwrap_errunion_payload_ptr.md) -- the pointer to the payload of
-  an error union already holding one.
+  an error union that already contains one.
 - [`optional_payload_ptr_set`](optional_payload_ptr_set.md) -- the same for an optional.
 - [`wrap_errunion_payload`](wrap_errunion_payload.md) -- builds an error union value from a
   payload.

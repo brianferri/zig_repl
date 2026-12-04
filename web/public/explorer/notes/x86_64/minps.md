@@ -18,8 +18,8 @@ xmm2             3    -0   NaN    -5
 xmm1             2    -0   NaN    -5
 ```
 
-Lane 3 returns the smaller value. Lanes 0 and 1 each hold a NaN and lane 2 compares two zeros: all
-three return the `xmm2` value.
+Lane 3 returns the smaller value. Lanes 0 and 1 each contain a NaN and lane 2 compares two zeros:
+all three return the `xmm2` value.
 
 ## Related
 

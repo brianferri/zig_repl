@@ -14,5 +14,5 @@ order.
 ## Related
 
 - [`clflush`](clflush.md) -- the same flush, ordered against writes and other CLFLUSH executions.
-- [`clwb`](clwb.md) -- writes the line back and may keep it cached.
+- [`clwb`](clwb.md) -- writes the line back and may leave it in the cache.
 - [`sfence`](sfence.md) -- orders it against other flushes, as the entry says.

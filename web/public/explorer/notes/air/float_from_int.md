@@ -11,8 +11,8 @@ turns into this one for a runtime operand.
 Sema also emits it for the
 [int to float coercion](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L3575)
 ([Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L28680)),
-which applies when the float's significand holds every value of the integer type. The langref
-calls the result "the closest floating point representation"; an integer too wide for the
+which applies when the float's significand can represent every value of the integer type. The
+langref calls the result "the closest floating point representation"; an integer too wide for the
 significand rounds:
 
 ```zig

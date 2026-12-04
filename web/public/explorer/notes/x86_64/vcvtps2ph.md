@@ -21,7 +21,7 @@ A.2.4.4, page A-5).
 The
 [x86_64 backend](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/codegen/x86_64/CodeGen.zig#L88481)
 lowers a narrowing `f32` to `f16` cast to it when the target has F16C. The result rounds to the
-nearest `f16`, here dropping the low bit the `f32` holds:
+nearest `f16`, here dropping the low bit of the `f32`:
 
 ```zig
 @as(f16, @floatCast(@as(f32, 1.0009765625 + 0x1p-12)))
@@ -41,8 +41,9 @@ f32 3f802800         0  01111111  0000000001 0100000000000
 f16 3c01             0     01111  0000000001
 ```
 
-The `f16` keeps the top 10 fraction bits. The 13 bits dropped, 0100000000000, are a quarter of the
-last bit kept, below half of it, so rounding to nearest leaves 0000000001: 1 + 2^-10 = 1.0009765625.
+The `f16` stores the top 10 fraction bits. The 13 bits dropped, 0100000000000, are a quarter of
+the last bit stored, below half of it, so rounding to nearest leaves 0000000001:
+1 + 2^-10 = 1.0009765625.
 
 ## Related
 

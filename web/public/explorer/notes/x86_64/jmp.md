@@ -21,6 +21,6 @@
 ## Related
 
 - [`call`](call.md) -- jumps and records where to return.
-- [`jb`](jb.md), [`je`](je.md), [`jl`](jl.md) -- jump only when a condition holds.
+- [`jb`](jb.md), [`je`](je.md), [`jl`](jl.md) -- jump only when a condition is met.
 - [`loop`](loop.md) -- jumps while a counter isn't 0.
 - [`endbr64`](endbr64.md) -- terminates an indirect branch when CET tracks them.

@@ -24,7 +24,7 @@ shld ax, bx, 4       2   3   4   a       a   b   c   d
 ```
 
 `ax` shifts left four bits and the top four bits of `bx` fill the space: `ax` is 0x234a and `bx`
-keeps its value. CF holds the last bit shifted out of `ax`, bit 12, which is 1.
+is unchanged. CF gets the last bit shifted out of `ax`, bit 12, which is 1.
 
 ## Related
 

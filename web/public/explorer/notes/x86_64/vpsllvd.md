@@ -31,8 +31,8 @@ ymm3        100        8       33        0       32       31        1        4
 ymm1   00000000 cdef0100 00000000 7fffffff 00000000 80000000 00000002 23456780
 ```
 
-Doubleword 2 shifts by 31 and keeps only its lowest bit, now at the top; doublewords 3, 5 and 7
-have counts of 32 or more and become 0.
+Doubleword 2 shifts by 31 and is left with only its lowest bit, now at the top; doublewords 3, 5
+and 7 have counts of 32 or more and become 0.
 
 ## Related
 

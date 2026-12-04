@@ -28,7 +28,7 @@ ymm3    80  70  60  50  40  30  20  10
 ymm1   -10 -10  -1  -1 -10 -10  -1  -1
 ```
 
-Each 128-bit half works on its own: the low half of `ymm1` holds 1 - 2 and 3 - 4 from `ymm2`,
+Each 128-bit half works on its own: the low half of `ymm1` contains 1 - 2 and 3 - 4 from `ymm2`,
 then 10 - 20 and 30 - 40 from `ymm3`, and the high half does the same with the high halves.
 
 ## Related

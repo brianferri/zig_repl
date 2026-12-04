@@ -17,7 +17,7 @@
 The MMX register form carries that note in the SDM.
 
 The entry title names the multiply and add of unsigned and signed bytes, and the opcode-table
-description adds that each pair's sum is packed as a saturated signed word. The destination holds
+description adds that each pair's sum is packed as a saturated signed word. The destination contains
 the unsigned bytes and the source the signed ones.
 
 For `pmaddubsw xmm1, xmm2`, the low eight bytes, byte 0 on the right, the bottom rows in words,

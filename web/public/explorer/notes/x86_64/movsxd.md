@@ -16,7 +16,7 @@
 The two `63 /r` rows carry that note in the SDM.
 
 The D is the doubleword source: the SDM's table describes the `REX.W` form as "Move doubleword to
-quadword with sign-extension". An `i32` widened to an `i64` keeps its value, its high bits filled
+quadword with sign-extension". An `i32` widened to an `i64` has the same value, its high bits filled
 with the sign bit:
 
 ```zig

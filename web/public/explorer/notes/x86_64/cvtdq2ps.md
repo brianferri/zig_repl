@@ -21,7 +21,7 @@ xmm2          100         -3   16777217          7
 xmm1          100         -3   16777216          7
 ```
 
-16777217 needs 25 significant bits and a single precision value holds 24, so lane 1 rounds to the
+16777217 needs 25 significant bits and a single precision value has 24, so lane 1 rounds to the
 even neighbor, 16777216.
 
 ## Related

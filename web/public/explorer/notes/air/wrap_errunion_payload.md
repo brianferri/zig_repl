@@ -9,7 +9,7 @@ emits it for the [error union coercion](https://codeberg.org/brianferri/zig/src/
 of a runtime payload: a `T` used where an `E!T` is expected, as when a function returning `!T`
 returns a `T`.
 
-The result is an error union in its non-error state, holding the operand as its payload.
+The result is an error union in its non-error state, with the operand as its payload.
 
 ```zig
 @as(anyerror!u8, 5)

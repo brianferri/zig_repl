@@ -26,7 +26,7 @@ xmm1     -8    7   -6    5   -4    3   -2    1    0   -7    0    7  100    5    
 ```
 
 A negative control negates (byte 0: 5 becomes -5), a zero control gives 0 (byte 1), and a
-positive control keeps the byte (byte 2). Only the sign of the control counts.
+positive control preserves the byte (byte 2). Only the sign of the control counts.
 
 ## Related
 

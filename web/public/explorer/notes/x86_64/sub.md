@@ -31,7 +31,7 @@
 
 The 8-bit register forms carry that note in the SDM.
 
-The destination holds only the low bits, so the difference wraps around the way `-%` does, and CF
+The destination gets only the low bits, so the difference wraps around the way `-%` does, and CF
 is set to mark the overflow in the unsigned result:
 
 ```zig
@@ -51,7 +51,7 @@ eax - ecx                f   f   f   f   f   f   f   f
 ```
 
 Every digit borrows from the one above it, and the borrow out of digit 7, past bit 31, sets CF:
-`eax` holds 0xffffffff.
+`eax` is 0xffffffff.
 
 ## Related
 

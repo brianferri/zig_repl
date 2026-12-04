@@ -8,7 +8,7 @@ which "Converts a pointer from one address space to another". [Sema](https://cod
 emits it in its shared pointer cast code when the address space changes, after any other part of the
 cast.
 
-The result type keeps the operand's pointer attributes with the new address space; an optional
+The result type has the operand's pointer attributes with the new address space; an optional
 pointer stays optional. The langref: "Depending on the current target and address spaces, this
 cast may be a no-op, a complex operation, or illegal."
 

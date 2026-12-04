@@ -8,7 +8,7 @@ The name is the builtin's, [`@unionInit`](https://codeberg.org/brianferri/zig/sr
 which the langref calls "the same thing as union initialization syntax"; [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L790)
 emits it to build a union value from a runtime-known field value.
 
-The payload holds the index of the active field and the field's value; the union's tag, when it
+The payload contains the index of the active field and the field's value; the union's tag, when it
 has one, is that field's.
 
 ```zig

@@ -15,7 +15,7 @@ AstGen emits that ZIR instruction for a [local variable](https://codeberg.org/br
 that lives in memory: every `var`, and a `const` that has an `align` or whose initializer needs a
 result location in memory. When the pointer is comptime-known, Sema emits a
 [`dbg_var_val`](dbg_var_val.md) with the value for a `const`, and nothing at all for a `comptime
-var`. Like the other debug instructions, it appears only in runtime code of a module that keeps
+var`. Like the other debug instructions, it appears only in runtime code of a module built with
 debug information.
 
 ## Related

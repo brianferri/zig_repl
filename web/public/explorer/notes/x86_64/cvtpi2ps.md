@@ -18,8 +18,8 @@ mm                                       7          -6
 xmm            4.5          -3           7          -6
 ```
 
-The two doublewords of mm convert into the two low floats, and the high quadword of xmm keeps what
-it held.
+The two doublewords of mm convert into the two low floats, and the high quadword of xmm is
+unchanged.
 
 ## Related
 

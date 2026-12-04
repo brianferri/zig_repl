@@ -13,7 +13,7 @@ and the mnemonic is usually prefixed with a "v"" (the [Intel
 SDM](https://cdrdv2-public.intel.com/929352/325383-093-sdm-vol-2abcd.pdf), Volume 2D, section
 A.2.4.4, page A-5). The SDM doesn't spell out the `P`.
 
-The mask holds one bit per byte: the instruction "Creates a mask made up of the most significant
+The mask has one bit per byte: the instruction "Creates a mask made up of the most significant
 bit of each byte of the source operand (second operand)".
 
 For `vpmovmskb eax, ymm1`, bytes in hex, byte 0 on the right, with bit i of eax under byte i:

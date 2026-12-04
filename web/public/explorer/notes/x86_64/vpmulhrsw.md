@@ -29,7 +29,7 @@ xmm3   -16384  16384  16384  32767 -32768   8192  16384  16384
 xmm1      -50  12288      1  32766 -32768   2048  -8192   8192
 ```
 
-Word 0 is 0.5 x 0.5 = 0.25, or 8192. Word 3 is -1 x -1 = 1, which a word can't hold: the result
+Word 0 is 0.5 x 0.5 = 0.25, or 8192. Word 3 is -1 x -1 = 1, which a word can't represent: the result
 is 32768, stored as -32768.
 
 ## Related

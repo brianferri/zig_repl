@@ -22,7 +22,7 @@ ax = 0x0068       0  0  0  0  0  0  0  0  0  1  1  0  1  0  0  0
 bt ax, 5          0  0  0  0  0  0  0  0  0  1  1  0  1  0  0  0     1
 ```
 
-Bit 5 is 1, so CF=1, and `ax` keeps its value.
+Bit 5 is 1, so CF=1, and `ax` is unchanged.
 
 ## Related
 

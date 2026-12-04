@@ -21,7 +21,7 @@ sibling entry "PSLLW/PSLLD/PSLLQ -- Shift Packed Data Left Logical" spells it "P
 The count is in bytes, and the entry's Description says the count "applies to both the low and
 high 128-bit lanes" of the VEX.256 form.
 
-For `vpslldq ymm1, ymm2, 3`, byte 0 on the right, each byte of `ymm2` holding its own index in
+For `vpslldq ymm1, ymm2, 3`, byte 0 on the right, each byte of `ymm2` set to its own index in
 hex:
 
 ```
@@ -30,7 +30,7 @@ ymm2 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 
 ymm1 1c 1b 1a 19 18 17 16 15 14 13 12 11 10 00 00 00 0c 0b 0a 09 08 07 06 05 04 03 02 01 00 00 00 00
 ```
 
-Each 128-bit lane moves 3 bytes up on its own: the bytes holding 0d, 0e and 0f leave the low lane
+Each 128-bit lane moves 3 bytes up on its own: the bytes containing 0d, 0e and 0f leave the low lane
 and are dropped, and the bottom 3 bytes of each lane fill with zeros. A count above 15 clears both
 lanes.
 

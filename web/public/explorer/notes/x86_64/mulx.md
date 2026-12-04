@@ -25,7 +25,7 @@ ecx                                0xffffffff
 mulx r8d, r9d, ecx    0xfffffffe   0x00000001
 ```
 
-The product is the one [`mul`](mul.md) leaves in `edx:eax`. Here `edx` keeps its value, the halves
+The product is the one [`mul`](mul.md) leaves in `edx:eax`. Here `edx` is unchanged, the halves
 go to the two named registers, and the flags stay as they were.
 
 ## Related

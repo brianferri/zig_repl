@@ -88,7 +88,7 @@ From MOV -- Move to/from Debug Registers:
 
 - [`movzx`](movzx.md), [`movsx`](movsx.md) -- move a smaller operand, zero or sign extending it.
 - [`movbe`](movbe.md) -- moves with the byte order reversed.
-- [`cmova`](cmova.md) -- moves only when a condition holds, one of the `cmovcc` family.
+- [`cmova`](cmova.md) -- moves only when a condition is met, one of the `cmovcc` family.
 - [`xchg`](xchg.md) -- swaps the two operands.
 - [`lea`](lea.md) -- stores the address of its source operand.
 - [`push`](push.md), [`pop`](pop.md) -- move to and from the top of the stack.

@@ -11,7 +11,7 @@ When both operands of `<`, `<=`, `==`, `>=`, `>` or `!=` are vectors,
 [`cmpVector`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L32466)
 resolves their peer type and emits this one. The
 [`VectorCmp`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air.zig#L1459)
-payload holds both operands and the `std.math.CompareOperator` as an integer. Each element of the
+payload contains both operands and the `std.math.CompareOperator` as an integer. Each element of the
 result compares the matching elements. Sema also uses it in safety checks on vectors, reducing
 the result with `reduce`. In a scope whose float mode is `.optimized`, Sema picks
 `cmp_vector_optimized`, for integer vectors too. For the example below, lane 0 on the right:

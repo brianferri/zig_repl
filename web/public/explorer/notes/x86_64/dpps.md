@@ -11,7 +11,7 @@
 Bits 7:4 of the immediate pick which products enter the sum, and bits 3:0 pick which elements of
 the destination receive it; the others are set to zero.
 
-For `dpps xmm1, xmm2, 75h`, lane 0 on the right, bits 7:4 (0111b) keep the products of lanes 0
+For `dpps xmm1, xmm2, 75h`, lane 0 on the right, bits 7:4 (0111b) include the products of lanes 0
 to 2 and bits 3:0 (0101b) send their sum, 5 + 12 + 21 = 38, to lanes 0 and 2:
 
 ```

@@ -24,7 +24,7 @@ xmm2               1    -300   32767       5
 xmm1               1     300   32767       5
 ```
 
-Word 3 of `xmm1` holds the bits `ffff`. Read as signed it is -1 and loses to 1;
+Word 3 of `xmm1` contains the bits `ffff`. Read as signed it is -1 and loses to 1;
 [`pmaxuw`](pmaxuw.md) reads the same bits as 65535 and returns them.
 
 ## Related

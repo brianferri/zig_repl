@@ -12,7 +12,7 @@ picks it for `@divExact` when the operands are floats, the scope's float mode is
 and runtime safety is off (see
 [`airTag`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L14535)).
 With safety on, Sema emits a `div_trunc` and a remainder check, as for `div_exact`. Integer
-operands keep `div_exact` in either float mode.
+operands get `div_exact` in either float mode.
 
 Compile-time evaluation operates in strict mode (see
 [Floating Point Operations](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L1123)),

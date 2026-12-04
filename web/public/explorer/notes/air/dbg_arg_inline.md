@@ -9,7 +9,7 @@ instructions.
 emits one per parameter when it inlines a call, at the start of the inlined body.
 
 The operand is the argument's value and the payload is the parameter's name. Like the other debug
-instructions, it appears only in runtime code of a module that keeps debug information.
+instructions, it appears only in runtime code of a module built with debug information.
 
 ## Related
 

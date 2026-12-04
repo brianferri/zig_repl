@@ -9,7 +9,7 @@ which the langref calls a "Fused multiply-add"; [Sema](https://codeberg.org/bria
 turns it into this one for runtime operands.
 
 Rounding once is what sets it apart from a multiply followed by an add: in `f32`, `0.1 * 10.0`
-rounds to exactly `1.0`, so `0.1 * 10.0 - 1.0` is `0`, while the fused form keeps the product's
+rounds to exactly `1.0`, so `0.1 * 10.0 - 1.0` is `0`, while the fused form preserves the product's
 error:
 
 ```zig

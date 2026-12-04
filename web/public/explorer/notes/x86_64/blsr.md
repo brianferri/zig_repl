@@ -23,10 +23,10 @@ blsr eax, ebx         0x000000   0   1   1   0   0   0   0   0
 ```
 
 Subtracting 1 clears bit 3, the lowest set bit, and sets the bits below it, so the AND clears bit 3
-and keeps the rest: `eax` is 0x60.
+and leaves the rest: `eax` is 0x60.
 
 ## Related
 
-- [`blsi`](blsi.md) -- keeps only the lowest set bit.
+- [`blsi`](blsi.md) -- leaves only the lowest set bit.
 - [`blsmsk`](blsmsk.md) -- sets every bit up to the lowest set bit.
 - [`btr`](btr.md) -- resets a bit chosen by index.

@@ -26,7 +26,7 @@ ymm1    -42    0   -7    0    7  500    0 -500
 ```
 
 A negative control negates (doubleword 0), a zero control gives 0 (doubleword 1), and a positive
-control keeps the doubleword (doubleword 2).
+control preserves the doubleword (doubleword 2).
 
 ## Related
 

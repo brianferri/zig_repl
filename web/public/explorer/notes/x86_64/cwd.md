@@ -20,7 +20,7 @@ ax = -7                 0xfff9
 cwd            0xffff   0xfff9
 ```
 
-Bit 15 of `ax` is 1, so every bit of `dx` is 1, and `dx:ax` holds -7 as a doubleword dividend.
+Bit 15 of `ax` is 1, so every bit of `dx` is 1, and `dx:ax` is -7 as a doubleword dividend.
 
 ## Related
 

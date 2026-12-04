@@ -8,7 +8,7 @@ The name unwraps the payload, the `T`, of an [error union](https://codeberg.org/
 emits it for the payload an `if` or `while` on an error union captures, for the value `catch`
 yields, and for the non-error prongs of a `switch` on an error union.
 
-The operand must hold a payload, which the surrounding [`is_non_err`](is_non_err.md) test
+The operand must contain a payload, which the surrounding [`is_non_err`](is_non_err.md) test
 establishes. When the payload type has only one possible value, Sema returns that value
 directly.
 

@@ -17,7 +17,7 @@
 
 The `r/m8` rows carry that note in the SDM.
 
-Zero extension fills the new high bits with zeros, so an unsigned value keeps its value when it
+Zero extension fills the new high bits with zeros, so an unsigned value stays the same when it
 widens, the way a `u8` coerces to a `u32`:
 
 ```zig
@@ -33,7 +33,7 @@ cl                                      0xfe
 movzx eax, cl      0x00   0x00   0x00   0xfe
 ```
 
-Bytes 1 to 3 fill with zeros, whatever bit 7 of `cl` holds: `eax` is 0x000000fe, still 254.
+Bytes 1 to 3 fill with zeros, whatever bit 7 of `cl` is: `eax` is 0x000000fe, still 254.
 
 ## Related
 

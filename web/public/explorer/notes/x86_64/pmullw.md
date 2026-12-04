@@ -41,7 +41,7 @@ a * b                16          9          4      90000
 a *% b               16          9          4      24464
 ```
 
-Lane 0 is 300 x 300 = 90000 = 1 x 65536 + 24464, and the low 16 bits hold 24464; PMULHW stores
+Lane 0 is 300 x 300 = 90000 = 1 x 65536 + 24464, and the low 16 bits are 24464; PMULHW stores
 the 1.
 
 ## Related

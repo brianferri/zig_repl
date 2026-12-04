@@ -36,11 +36,11 @@ a              32767       0      -1  -32768
 @abs(a)        32767       0       1   32768
 ```
 
-Lane 0 holds the word `8000` before and after: read as signed it is -32768, read as unsigned
+Lane 0 contains the word `8000` before and after: read as signed it is -32768, read as unsigned
 32768.
 
 ## Related
 
 - [`vpabsw`](vpabsw.md) -- the VEX form.
 - [`pabsb`](pabsb.md), [`pabsd`](pabsd.md) -- the byte and doubleword versions.
-- [`psignw`](psignw.md) -- negates, zeroes or keeps each word by the sign of another.
+- [`psignw`](psignw.md) -- negates, zeroes or preserves each word by the sign of another.

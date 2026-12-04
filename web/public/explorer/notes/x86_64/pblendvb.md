@@ -9,7 +9,7 @@
 | `66 0F 38 10 /r` | `PBLENDVB xmm1, xmm2/m128, <XMM0>` | SSE4_1 | Select byte values from xmm1 and xmm2/m128 from mask specified in the high bit of each byte in XMM0 and store the values into xmm1. |
 
 The mask is the high bit of each byte of XMM0, an implicit operand: a set bit takes the byte from
-the source, a clear bit keeps the destination's.
+the source, a clear bit leaves the destination's.
 For `pblendvb xmm1, xmm2` with XMM0 in hex, byte 0 on the right:
 
 ```

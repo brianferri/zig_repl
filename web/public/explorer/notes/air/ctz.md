@@ -9,7 +9,7 @@ The langref calls [`@ctz`](https://codeberg.org/brianferri/zig/src/commit/b5ffcb
 analyzes the ZIR instruction `ctz` it produces into this one.
 
 It counts the zero bits below the least significant 1 bit. The result type is the smallest
-unsigned integer that holds the operand's bit count, so a `u8` gives a `u4`. A zero operand gives
+unsigned integer that fits the operand's bit count, so a `u8` gives a `u4`. A zero operand gives
 the bit count. For `0b0001_0000` as a `u8`:
 
 ```

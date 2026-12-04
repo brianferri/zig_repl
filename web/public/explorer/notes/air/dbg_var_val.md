@@ -12,7 +12,7 @@ AstGen emits that ZIR instruction for a `const` whose initializer's value serves
 directly, and for the captures of `if`, `while`, `for` and `switch`. Sema also emits it for a
 `dbg_var_ptr` whose pointer is a comptime-known `const`, with the constant's value as the operand.
 It appears only in runtime
-code of a module that keeps debug information.
+code of a module built with debug information.
 
 ## Related
 

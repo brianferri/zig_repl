@@ -8,7 +8,7 @@ The name unwraps the error, the `E`, of an [error union](https://codeberg.org/br
 emits it for the error that `catch |e|` and `else |e|` capture, for the error prongs of a `switch`
 on an error union, and to compare an error union with an error using `==` or `!=`.
 
-The operand must hold an error, which the surrounding [`is_non_err`](is_non_err.md) test
+The operand must contain an error, which the surrounding [`is_non_err`](is_non_err.md) test
 establishes. `@errorCast` on an error union also uses it, in safe builds, to read the error it
 checks.
 

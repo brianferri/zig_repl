@@ -46,7 +46,7 @@ al = 0x80        1   0   0   0   0   0   0   0
 shr al, 7        0   0   0   0   0   0   0   1       0
 ```
 
-Bit 7 moves down to bit 0 and zeros fill the seven bits above it. CF holds the last bit shifted
+Bit 7 moves down to bit 0 and zeros fill the seven bits above it. CF gets the last bit shifted
 out, bit 6 of the original, which is 0.
 
 ## Related

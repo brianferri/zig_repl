@@ -8,7 +8,7 @@
 | ------------------- | ------------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
 | `66 0F 3A 0E /r ib` | `PBLENDW xmm1, xmm2/m128, imm8` | SSE4_1 | Select words from xmm1 and xmm2/m128 from mask specified in imm8 and store the values into xmm1. |
 
-Bit `i` of the immediate picks word `i`: 1 takes it from the source, 0 keeps the destination's.
+Bit `i` of the immediate picks word `i`: 1 takes it from the source, 0 leaves the destination's.
 For `pblendw xmm1, xmm2, 0x96`, imm8 = 10010110 in binary, word 0 on the right:
 
 ```

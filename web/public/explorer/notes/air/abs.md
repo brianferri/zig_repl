@@ -10,7 +10,7 @@ analyzes into this one.
 
 For a signed integer the result is the unsigned integer of the same bit width, so the absolute
 value of the minimum value fits and `@abs` can't overflow. An unsigned integer operand is returned
-as it is, and floats keep their type. Sema computes a comptime-known operand itself. For the
+as it is, and floats stay the same type. Sema computes a comptime-known operand itself. For the
 minimum `i8`:
 
 ```
@@ -20,7 +20,7 @@ bit                     7   6   5   4   3   2   1   0
 @abs(...) = 128 (u8)    1   0   0   0   0   0   0   0
 ```
 
-128 is past 127, the largest `i8`; the `u8` result holds it, here in the same bits.
+128 is past 127, the largest `i8`; it fits in the `u8` result, here in the same bits.
 
 ```zig
 @abs(@as(i8, -128))

@@ -28,7 +28,7 @@ xmm3        2      3  32767     -1   1000    255    300    300
 xmm1       -1      0  16383      0     15      0     -2      1
 ```
 
-Word 0 is 90000 = 1 x 65536 + 24464, so the high half is 1 and `vpmullw` keeps 24464. Word 1 is
+Word 0 is 90000 = 1 x 65536 + 24464, so the high half is 1 and `vpmullw` returns 24464. Word 1 is
 -90000 = -2 x 65536 + 41072: the high half of a negative product rounds down.
 
 ## Related

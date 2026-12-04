@@ -14,7 +14,7 @@ which copies one region of memory to another, the regions possibly overlapping; 
 turns it into this one at runtime, through the same code as `@memcpy` with the overlap check left
 out.
 
-The destination ends up holding what the source held before the copy, even where the two
+The destination ends up with what the source contained before the copy, even where the two
 overlap:
 
 ```zig

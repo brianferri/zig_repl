@@ -39,7 +39,7 @@ Each result bit is 1 when either operand's bit is, as with `|`:
 
 ## Related
 
-- [`and`](and.md) -- keeps the bits set in both operands.
-- [`xor`](xor.md) -- keeps the bits set in exactly one operand.
+- [`and`](and.md) -- returns the bits set in both operands.
+- [`xor`](xor.md) -- returns the bits set in exactly one operand.
 - [`not`](not.md) -- flips every bit.
 - [`por`](por.md), [`orps`](orps.md), [`orpd`](orpd.md) -- the OR of SSE registers.

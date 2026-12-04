@@ -59,7 +59,7 @@ movsd xmm1, xmm2        2.0        3.0
 movsd xmm1, [rdi]       0.0        5.0
 ```
 
-The register form replaces the low quadword and keeps the high one; the load from memory also
+The register form replaces the low quadword and leaves the high one; the load from memory also
 zeroes the high quadword.
 
 ## Related

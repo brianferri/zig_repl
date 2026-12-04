@@ -9,7 +9,7 @@ emits it for the [error union coercion](https://codeberg.org/brianferri/zig/src/
 of a runtime error, as when a function returning `!T` returns an error, and for an `@errorCast` from
 an error set to an error union.
 
-The result is an error union holding the operand as its error.
+The result is an error union with the operand as its error.
 
 ```zig
 @as(anyerror!u8, error.Oops)

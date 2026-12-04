@@ -10,7 +10,7 @@
 
 The name is the one the SDM's Appendix B gives it (Table B-35, Volume 2D, page B-65).
 
-The immediate holds three fields: bits 7:6 pick the source element, bits 5:4 the destination
+The immediate has three fields: bits 7:6 pick the source element, bits 5:4 the destination
 element it replaces, and bits 3:0 the destination elements set to zero afterward.
 For `insertps xmm1, xmm2, 0x98`, imm8 = 10 01 1000 in binary, lane 0 on the right:
 

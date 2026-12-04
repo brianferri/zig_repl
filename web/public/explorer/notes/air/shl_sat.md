@@ -12,7 +12,7 @@ analyzes the ZIR instruction `shl_sat` it produces into this one.
 A result past the type's range clamps to its maximum or minimum value. The shift amount may be
 any unsigned integer type, wider than the log2 type `<<` requires; Sema
 [clamps a comptime-known amount](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L13085)
-to the bit count and gives it the smallest unsigned type that holds it. A runtime amount of a
+to the bit count and gives it the smallest unsigned type that fits it. A runtime amount of a
 signed type is a compile error.
 
 For `0b0110_0000 <<| 2` on a `u8`:

@@ -6,7 +6,7 @@ From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00b
 The name is [`is_err`](is_err.md) plus `ptr`, for the pointer the operand is; the doc comment
 gives its type.
 
-It answers whether the error union the operand points to holds an error, reading through the
+It returns whether the error union the operand points to contains an error, reading through the
 pointer. At this commit neither Sema nor Legalize emits it: Sema tests error unions through
 pointers with [`is_non_err_ptr`](is_non_err_ptr.md).
 

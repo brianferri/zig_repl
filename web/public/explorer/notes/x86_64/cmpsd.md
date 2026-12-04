@@ -53,7 +53,7 @@ xmm2                         9.0                   3.0
 cmpsd xmm1, xmm2, 1          2.0    0xffffffffffffffff
 ```
 
-1.0 < 3.0 holds, so the low quadword becomes all ones; the high quadword keeps 2.0.
+1.0 < 3.0 is true, so the low quadword becomes all ones; the high quadword stays 2.0.
 
 ## Related
 

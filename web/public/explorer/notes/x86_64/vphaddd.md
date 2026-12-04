@@ -28,7 +28,7 @@ ymm3    80  70  60  50  40  30  20  10
 ymm1   150 110  15  11  70  30   7   3
 ```
 
-Each 128-bit half works on its own: the low half of `ymm1` holds the pair sums of the low halves
+Each 128-bit half works on its own: the low half of `ymm1` contains the pair sums of the low halves
 of `ymm2` (3, 7) then `ymm3` (30, 70), and the high half does the same with the high halves.
 
 ## Related

@@ -27,7 +27,7 @@ ov = 1         1
 ```
 
 `res` is the low 8 bits, the sum `+%` gives. For unsigned operands the overflow bit is the carry
-out of bit 7, the bit the type doesn't hold.
+out of bit 7, the bit that doesn't fit in the type.
 
 ```zig
 @addWithOverflow(@as(u8, 200), 100)

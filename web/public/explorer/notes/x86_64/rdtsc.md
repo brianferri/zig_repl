@@ -10,7 +10,8 @@
 
 RDTSC isn't a serializing instruction: it doesn't necessarily wait for earlier instructions to
 finish, and later instructions may start before the counter is read. The SDM suggests LFENCE
-before it to wait for earlier instructions, and LFENCE after it to hold back later ones.
+before it to wait for earlier instructions, and LFENCE after it so later ones start only after the
+counter is read.
 
 ## Related
 

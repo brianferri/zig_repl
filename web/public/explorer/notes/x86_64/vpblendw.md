@@ -33,6 +33,6 @@ The eight bits serve both halves: words 8 to 15 follow the same pattern as words
 ## Related
 
 - [`pblendw`](pblendw.md) -- the legacy SSE4.1 form.
-- [`vpblendvb`](vpblendvb.md) -- blends bytes under a mask held in a register.
+- [`vpblendvb`](vpblendvb.md) -- blends bytes under a mask in a register.
 - [`vpblendd`](vpblendd.md) -- blends doublewords under an immediate mask.
 - [`vblendps`](vblendps.md) -- blends single precision values under an immediate mask.

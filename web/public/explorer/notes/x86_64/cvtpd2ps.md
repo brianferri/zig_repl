@@ -21,7 +21,7 @@ xmm1             0           0         3.5    16777216
 ```
 
 The two doubles narrow into the two low floats and bits 127:64 are zeroed. 16777217 needs 25
-significant bits, one more than a float holds, so it rounds to the even neighbor.
+significant bits, one more than a float has, so it rounds to the even neighbor.
 
 ## Related
 

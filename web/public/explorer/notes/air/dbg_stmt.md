@@ -10,10 +10,10 @@ documents as "Used for debug info", spells out `dbg`;
 [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L5803)
 copies it into this one.
 
-The line and column count from the declaration that holds the statement. Sema emits it only in
-runtime code of a module that keeps debug information. When the previous instruction is also a
-`dbg_stmt`, the earlier statement produced no code, and Sema overwrites its line and column with
-the new statement's.
+The line and column count from the declaration that contains the statement. Sema emits it only in
+runtime code of a module built with debug information. When the previous instruction is also a
+`dbg_stmt`, the earlier statement didn't produce any code, and Sema overwrites its line and column
+with the new statement's.
 
 ## Related
 

@@ -9,7 +9,7 @@
 | `VEX.LZ.0F38.W0 F7 /r` | `BEXTR r32a, r/m32, r32b` | BMI1  | Contiguous bitwise extract from r/m32 using r32b as control; store result in r32a. |
 | `VEX.LZ.0F38.W1 F7 /r` | `BEXTR r64a, r/m64, r64b` | BMI1  | Contiguous bitwise extract from r/m64 using r64b as control; store result in r64a. |
 
-The control register holds the start bit in bits 7:0 and the length in bits 15:8, so the result is
+The control register gives the start bit in bits 7:0 and the length in bits 15:8, so the result is
 the source shifted right by the start and masked to its low length bits.
 
 For `bextr eax, ebx, ecx` with `ebx = 0xb6` and `ecx = 0x0403`, a start of 3 and a length of 4:

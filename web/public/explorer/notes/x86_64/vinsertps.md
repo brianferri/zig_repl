@@ -16,7 +16,7 @@ mnemonic is usually prefixed with a "v"" (the [Intel
 SDM](https://cdrdv2-public.intel.com/929352/325383-093-sdm-vol-2abcd.pdf), Volume 2D, section
 A.2.4.4, page A-5).
 
-The immediate holds three fields: bits 7:6 pick the element of `xmm3`, bits 5:4 the lane it
+The immediate has three fields: bits 7:6 pick the element of `xmm3`, bits 5:4 the lane it
 replaces, and bits 3:0 the lanes set to zero afterward. For `vinsertps xmm1, xmm2, xmm3, 0x98`,
 imm8 = 10 01 1000 in binary, lane 0 on the right:
 

@@ -30,7 +30,7 @@ xmm1    100    0  255    0   45   35   25   15    5    4    3    2    0  128   4
 ```
 
 Bytes 0, 1, 3 and 12 overflow and wrap: 250 + 10 = 260 leaves 4. The sum lands in `xmm1`, and
-`xmm2` and `xmm3` keep their values; [`vpaddusb`](vpaddusb.md) on the same bytes stops at 255.
+`xmm2` and `xmm3` are unchanged; [`vpaddusb`](vpaddusb.md) on the same bytes stops at 255.
 
 ## Related
 

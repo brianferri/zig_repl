@@ -24,7 +24,7 @@ rdx:rax after     0x0000000000000001  0x0000000000000005    ZF = 0
 ```
 
 The low halves differ, so `rdx:rax` receives the 16 bytes in memory, memory is written back with
-the value it held, and ZF=0. When they match, memory receives `rcx:rbx` and ZF=1.
+the value it had, and ZF=0. When they match, memory receives `rcx:rbx` and ZF=1.
 
 ## Related
 

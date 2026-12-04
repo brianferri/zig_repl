@@ -8,8 +8,8 @@ instruction, which truncates a floating-point value to a smaller floating-point 
 emits it for a runtime [`@floatCast`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L5049)
 to a type with fewer bits; a `@floatCast` to a wider type coerces, which emits [`fpext`](fpext.md).
 
-The precision the smaller type can't hold is lost: the example's result drifts from `0.1` in the
-ninth digit. When a
+The precision the smaller type can't represent is lost: the example's result drifts from `0.1` in
+the ninth digit. When a
 [soft-float feature](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air/Legalize.zig#L232)
 covers the operand or result type, Legalize replaces it with a
 [`legalize_compiler_rt_call`](legalize_compiler_rt_call.md).

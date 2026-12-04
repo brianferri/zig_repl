@@ -20,8 +20,8 @@ byte                    3   2   1   0
 @byteSwap(...)             33  22  11
 ```
 
-Each byte `i` of an `n`-byte integer lands in byte `n - 1 - i`; the bits inside a byte keep their
-order.
+Each byte `i` of an `n`-byte integer lands in byte `n - 1 - i`; the bits inside a byte stay in
+their order.
 
 ```zig
 @byteSwap(@as(u32, 0x11223344)) == 0x44332211

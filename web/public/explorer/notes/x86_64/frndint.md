@@ -16,7 +16,7 @@ nearest, down, up or toward zero depending on how that field was loaded.
 
 ## Related
 
-- [`fldcw`](fldcw.md) -- loads the control word that holds the RC field.
+- [`fldcw`](fldcw.md) -- loads the control word that contains the RC field.
 - [`fist`](fist.md), [`fistp`](fistp.md) -- store as an integer, rounding the same way.
 - [`fisttp`](fisttp.md) -- stores as an integer, truncating.
 - [`fprem1`](fprem1.md) -- the IEEE remainder.

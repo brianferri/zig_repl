@@ -32,7 +32,7 @@ cmpxchg [rdi], ecx      7        7      9     0
 ```
 
 When memory matches `eax`, memory receives `ecx` and ZF=1. When it differs, `eax` receives the
-value in memory, memory is written back with the value it held, and ZF=0.
+value in memory, memory is written back with the value it had, and ZF=0.
 
 ## Related
 

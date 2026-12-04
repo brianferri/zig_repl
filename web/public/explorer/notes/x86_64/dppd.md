@@ -11,7 +11,7 @@
 Bits 5:4 of the immediate pick which products enter the sum, and bits 1:0 pick which elements of
 the destination receive it; the others are set to zero.
 
-For `dppd xmm1, xmm2, 31h`, lane 0 on the right, bits 5:4 (11b) keep both products and bits 1:0
+For `dppd xmm1, xmm2, 31h`, lane 0 on the right, bits 5:4 (11b) include both products and bits 1:0
 (01b) send their sum, 8 + 15 = 23, to lane 0 only:
 
 ```

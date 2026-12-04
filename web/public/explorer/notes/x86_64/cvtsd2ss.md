@@ -22,7 +22,7 @@ xmm1             4           3           2    16777216
 ```
 
 Only the low double of xmm2 is read. It narrows into float 0, rounding to the even neighbor since
-16777217 needs 25 significant bits, and floats 1 to 3 keep what xmm1 held.
+16777217 needs 25 significant bits, and floats 1 to 3 of xmm1 are unchanged.
 
 ## Related
 

@@ -18,7 +18,7 @@ Bits 7:4 of the immediate select which products enter the sum, and bits 3:0 sele
 elements of the destination receive it; the others are set to zero.
 
 For `vdpps ymm1, ymm2, ymm3, F3h`, lane 0 on the right, each 128-bit half reads the same imm8
-bits and makes a dot product of its own: bits 7:4 (1111b) keep all four products, and bits 3:0
+bits and makes a dot product of its own: bits 7:4 (1111b) include all four products, and bits 3:0
 (0011b) send each half's sum to its two low lanes:
 
 ```

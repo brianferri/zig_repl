@@ -39,4 +39,4 @@ Doubleword 1 is 3 x 10 + 4 x 100 = 430. Doubleword 0 is that one wrapping case:
 
 - [`pmaddwd`](pmaddwd.md) -- the legacy form.
 - [`vpmaddubsw`](vpmaddubsw.md) -- multiplies bytes and adds pairs into saturated words.
-- [`vpmullw`](vpmullw.md) -- multiplies words and keeps the low halves.
+- [`vpmullw`](vpmullw.md) -- multiplies words and stores the low halves.

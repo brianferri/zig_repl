@@ -20,7 +20,7 @@ rax = -7                           0xfffffffffffffff9
 cqo            0xffffffffffffffff  0xfffffffffffffff9
 ```
 
-Bit 63 of `rax` is 1, so every bit of `rdx` is 1, and `rdx:rax` holds -7 as a double quadword
+Bit 63 of `rax` is 1, so every bit of `rdx` is 1, and `rdx:rax` is -7 as a double quadword
 dividend.
 
 ## Related

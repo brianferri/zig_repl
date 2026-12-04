@@ -11,7 +11,7 @@
 The entry title gives the name up to the L; the D is the doubleword elements the opcode table
 names.
 
-Keeping the low 32 bits of each product is wrapping multiplication, the same for signed and
+Taking the low 32 bits of each product is wrapping multiplication, the same for signed and
 unsigned operands. `*%` on vectors of `i32` does the same, and the
 [x86_64 backend](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/codegen/x86_64/CodeGen.zig#L24887)
 lowers it to this instruction:

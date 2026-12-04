@@ -36,10 +36,10 @@ a                127       0      -1    -128
 @abs(a)          127       0       1     128
 ```
 
-Lane 0 holds the byte `80` before and after: read as signed it is -128, read as unsigned 128.
+Lane 0 contains the byte `80` before and after: read as signed it is -128, read as unsigned 128.
 
 ## Related
 
 - [`vpabsb`](vpabsb.md) -- the VEX form.
 - [`pabsw`](pabsw.md), [`pabsd`](pabsd.md) -- the word and doubleword versions.
-- [`psignb`](psignb.md) -- negates, zeroes or keeps each byte by the sign of another.
+- [`psignb`](psignb.md) -- negates, zeroes or preserves each byte by the sign of another.

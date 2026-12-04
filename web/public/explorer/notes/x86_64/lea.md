@@ -12,7 +12,7 @@
 
 It stores the address the memory operand names, and its Flags Affected section says "None." The
 addressing arithmetic, a base plus a scaled index plus a displacement, works on whatever the
-registers hold, so it also adds and scales plain integers.
+registers contain, so it also adds and scales plain integers.
 
 For `lea rax, [rbx + rcx*4 + 8]` with `rbx = 0x1000` and `rcx = 3`:
 

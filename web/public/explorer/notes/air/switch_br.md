@@ -28,7 +28,7 @@ For `return switch (x) { 0 => 100, 1...5 => 200, else => 300 };`, `x` being a `u
 %8!= ret(%2!)
 ```
 
-The listing leaves out each case's items and ranges, which the payload holds. A `switch` on a
+The listing leaves out each case's items and ranges, which the payload stores. A `switch` on a
 comptime-known operand picks its prong during analysis:
 
 ```zig

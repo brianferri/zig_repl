@@ -9,7 +9,7 @@
 | `E3 cb` | `JCXZ rel8` | Jump short if CX register is 0. |
 
 The SDM writes "is 0" and doesn't spell out the Z. The entry says JCXZ, JECXZ and JRCXZ check
-RCX, ECX or CX for 0, the register chosen by the address-size attribute, and that they keep a
+RCX, ECX or CX for 0, the register chosen by the address-size attribute, and that they prevent a
 loop ending in a LOOP instruction from running when the count is 0. The SDM marks JCXZ not
 encodable in 64-bit mode.
 

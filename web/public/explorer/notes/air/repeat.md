@@ -3,7 +3,7 @@
 > Sends control flow back to the beginning of a parent `loop` body. Uses the `repeat` field.
 
 From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air.zig#L353).
-It keeps the name of the ZIR instruction `repeat` that AstGen ends a loop body with.
+It is named after the ZIR instruction `repeat` that AstGen ends a loop body with.
 
 The `repeat` field names the `loop` it goes back to. At runtime, Sema stops analyzing a loop body
 at its ZIR `repeat`, and

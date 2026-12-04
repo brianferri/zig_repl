@@ -13,6 +13,6 @@ The entry's title is "Flush Cache Line"; the heading puts the words in the mnemo
 ## Related
 
 - [`clflushopt`](clflushopt.md) -- the same flush, unordered against other flushes.
-- [`clwb`](clwb.md) -- writes the line back and may keep it cached.
+- [`clwb`](clwb.md) -- writes the line back and may leave it in the cache.
 - [`cldemote`](cldemote.md) -- moves the line to a more distant cache.
 - [`sfence`](sfence.md) -- orders a CLFLUSH against CLFLUSHOPT and CLWB, as the entry says.

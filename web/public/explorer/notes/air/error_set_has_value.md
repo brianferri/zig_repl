@@ -3,7 +3,7 @@
 > Returns true if error set has error with value. Uses the `ty_op` field.
 
 From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air.zig#L889).
-The name is the question it answers, in the doc comment's words. [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L21725)
+The name is the question it tests, in the doc comment's words. [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L21725)
 emits it as the safety check of a runtime [`@errorCast`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L4977),
 in safe builds, when the backend supports it and the destination set isn't a superset of the source
 set.

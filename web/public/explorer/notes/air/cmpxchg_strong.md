@@ -10,7 +10,7 @@ turns it into this one when it can't complete it at compile time.
 When the pointed-to value equals the expected one, the new value is stored and the result is
 `null`; otherwise the result is the value found. Strong means a matching value always gets
 exchanged. Here the expected value doesn't match, so the result is the current value, and the
-variable keeps it:
+variable stays the same:
 
 ```zig
 blk: { var x: u32 = 5; break :blk .{ @cmpxchgStrong(u32, &x, 4, 9, .seq_cst, .seq_cst), x }; }

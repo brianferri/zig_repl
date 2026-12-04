@@ -24,7 +24,7 @@ TOP              7                     7
 m32int                                 2
 ```
 
-2.5 lies halfway between 2 and 3, and round to nearest takes the even one; ST(0) still holds 2.5.
+2.5 lies halfway between 2 and 3, and round to nearest takes the even one; ST(0) still contains 2.5.
 
 ## Related
 

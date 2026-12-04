@@ -7,7 +7,7 @@ From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00b
 The name follows LLVM's [`br`](https://releases.llvm.org/23.1.0/docs/LangRef.html#br-instruction),
 whose unconditional form transfers control to another basic block.
 
-The `br` field holds the target `block` and the operand that becomes the block's result. A
+The `br` field contains the target `block` and the operand that becomes the block's result. A
 `break` out of a labeled block, a loop or an `if` branch is the ZIR instruction `break`, which
 [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L5723)
 analyzes into a `br` to the AIR block of the matching label. The block's result type comes from

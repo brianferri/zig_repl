@@ -41,7 +41,7 @@ dividing by 4 with IDIV gives -2:
 @as(i8, -9) >> 2
 ```
 
-For `sar al, 2` with `al = 0xf7`, the byte the example's -9 holds:
+For `sar al, 2` with `al = 0xf7`, the example's -9 as a byte:
 
 ```
 bit              7   6   5   4   3   2   1   0      CF
@@ -50,7 +50,7 @@ al = 0xf7        1   1   1   1   0   1   1   1
 sar al, 2        1   1   1   1   1   1   0   1       1
 ```
 
-Copies of the sign bit fill bits 7 and 6, so `al` is 0xfd, which is -3. CF holds the last bit
+Copies of the sign bit fill bits 7 and 6, so `al` is 0xfd, which is -3. CF gets the last bit
 shifted out, bit 1 of the original.
 
 ## Related

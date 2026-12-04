@@ -8,7 +8,7 @@
 | ------------------- | ------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `66 0F 3A 0D /r ib` | `BLENDPD xmm1, xmm2/m128, imm8` | SSE4_1 | Select packed double precision floating-point values from xmm1 and xmm2/m128 from mask specified in imm8 and store the values into xmm1. |
 
-Bit `i` of the immediate picks element `i`: 1 takes it from the source, 0 keeps the destination's.
+Bit `i` of the immediate picks element `i`: 1 takes it from the source, 0 leaves the destination's.
 For `blendpd xmm1, xmm2, 0x02`, imm8 = 10 in binary in its low two bits, lane 0 on the right:
 
 ```

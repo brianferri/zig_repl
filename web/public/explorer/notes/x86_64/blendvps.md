@@ -9,7 +9,7 @@
 | `66 0F 38 14 /r` | `BLENDVPS xmm1, xmm2/m128, <XMM0>` | SSE4_1 | Select packed single precision floating-point values from xmm1 and xmm2/m128 from mask specified in XMM0 and store the values into xmm1. |
 
 The mask is the sign bit of each element of XMM0, an implicit operand: a set bit takes the element
-from the source, a clear bit keeps the destination's.
+from the source, a clear bit leaves the destination's.
 For `blendvps xmm1, xmm2` with XMM0 in hex, lane 0 on the right:
 
 ```
@@ -22,7 +22,7 @@ xmm2                b3        b2        b1        b0
 xmm1                a3        b2        a1        b0
 ```
 
-Only bit 31 of each lane counts: `80000000` selects like `ffffffff`, and `7fffffff` keeps the
+Only bit 31 of each lane counts: `80000000` selects like `ffffffff`, and `7fffffff` leaves the
 destination's like `00000000`.
 
 ## Related

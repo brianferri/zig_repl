@@ -18,8 +18,8 @@ byte       9   8   7   6   5   4   3   2   1   0
 m         80  00  00  00  00  00  00  00  12  34
 ```
 
-Each of bytes 0 to 8 holds two decimal digits, the more significant one in the upper four bits, and
-bit 7 of byte 9 is the sign. FBLD pushes -1234.0.
+Each of bytes 0 to 8 contains two decimal digits, the more significant one in the upper four bits,
+and bit 7 of byte 9 is the sign. FBLD pushes -1234.0.
 
 ## Related
 

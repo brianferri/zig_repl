@@ -36,11 +36,11 @@ a                      -5  -2147483648
 @abs(a)                 5   2147483648
 ```
 
-Lane 0 holds the doubleword `80000000` before and after: read as signed it is -2147483648, read
+Lane 0 contains the doubleword `80000000` before and after: read as signed it is -2147483648, read
 as unsigned 2147483648.
 
 ## Related
 
 - [`vpabsd`](vpabsd.md) -- the VEX form.
 - [`pabsb`](pabsb.md), [`pabsw`](pabsw.md) -- the byte and word versions.
-- [`psignd`](psignd.md) -- negates, zeroes or keeps each doubleword by the sign of another.
+- [`psignd`](psignd.md) -- negates, zeroes or preserves each doubleword by the sign of another.

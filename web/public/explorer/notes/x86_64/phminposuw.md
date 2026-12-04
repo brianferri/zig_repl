@@ -22,7 +22,7 @@ xmm1               0       0       0       0       0       0       4       7
 ```
 
 Word 0 gets the minimum, 7, and bits 18 to 16, the low bits of word 1, get its index; the rest of
-`xmm1` is zeroed. Words 4 and 6 both hold 7, and the scan from word 0 replaces the minimum only on
+`xmm1` is zeroed. Words 4 and 6 are both 7, and the scan from word 0 replaces the minimum only on
 a strictly smaller word, so index 4 is returned.
 
 ## Related

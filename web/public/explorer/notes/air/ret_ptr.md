@@ -4,7 +4,7 @@
 > Otherwise it is equivalent to `alloc`. Uses the `ty` field.
 
 From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air.zig#L246).
-It keeps the name of the ZIR instruction
+It is named after the ZIR instruction
 [`ret_ptr`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/lib/std/zig/Zir.zig#L619),
 which "Obtains a pointer to the return value".
 

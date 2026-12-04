@@ -11,7 +11,7 @@ as "an inline function argument".
 
 When analysis of a function body starts,
 [`Zcu/PerThread.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Zcu/PerThread.zig#L3460)
-appends one `arg` per runtime parameter, holding the parameter's type and its index among the
+appends one `arg` per runtime parameter, storing the parameter's type and its index among the
 function's ZIR parameters. A parameter bound to a comptime argument of a generic instance, or
 whose type has only one possible value, becomes that value and doesn't get an `arg`.
 

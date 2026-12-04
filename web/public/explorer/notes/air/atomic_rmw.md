@@ -9,7 +9,7 @@ which [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69
 turns into this one for a runtime pointer; LLVM's
 [`atomicrmw`](https://releases.llvm.org/23.1.0/docs/LangRef.html#i-atomicrmw) is the same operation.
 
-The payload holds the operand and packs the operation, a `std.lang.AtomicRmwOp` such as `.Add`,
+The payload stores the operand and packs the operation, a `std.lang.AtomicRmwOp` such as `.Add`,
 with the ordering into one flags word. The langref: it "atomically modifies the value and returns
 the previous value":
 

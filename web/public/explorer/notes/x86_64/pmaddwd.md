@@ -39,4 +39,4 @@ Each product takes 32 bits, and adjacent pairs add: 90000 - 14 = 89986 and 10000
 
 - [`vpmaddwd`](vpmaddwd.md) -- the VEX and EVEX forms.
 - [`pmaddubsw`](pmaddubsw.md) -- multiplies unsigned by signed bytes and adds adjacent words.
-- [`pmullw`](pmullw.md), [`pmulhw`](pmulhw.md) -- multiply words, keeping the low or high half.
+- [`pmullw`](pmullw.md), [`pmulhw`](pmulhw.md) -- multiply words and return the low or high half.

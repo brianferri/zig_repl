@@ -27,8 +27,8 @@ ymm3             2     0     1    -4
 ymm1             6     0     1    -3
 ```
 
-Lanes 0 and 3 return the larger value. Lane 1 holds a NaN and lane 2 compares two zeros: both return
-the `ymm3` value.
+Lanes 0 and 3 return the larger value. Lane 1 contains a NaN and lane 2 compares two zeros: both
+return the `ymm3` value.
 
 ## Related
 

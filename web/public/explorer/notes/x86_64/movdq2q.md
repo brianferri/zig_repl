@@ -19,7 +19,7 @@ xmm           a1  a0
 mm                a0
 ```
 
-The high quadword of `xmm` doesn't reach `mm`, which holds 64 bits.
+The high quadword of `xmm` doesn't reach `mm`, which is 64 bits wide.
 
 ## Related
 

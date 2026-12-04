@@ -12,7 +12,7 @@ The coercion applies only to a type that "can represent every value of the old t
 conversion is exact. When a
 [soft-float feature](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air/Legalize.zig#L232)
 covers the operand or result type, Legalize replaces it with a
-[`legalize_compiler_rt_call`](legalize_compiler_rt_call.md). Widening `f32` `0.1` keeps the
+[`legalize_compiler_rt_call`](legalize_compiler_rt_call.md). Widening `f32` `0.1` preserves the
 `f32` approximation:
 
 ```zig

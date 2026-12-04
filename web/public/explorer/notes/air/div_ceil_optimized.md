@@ -11,7 +11,7 @@ selects.
 picks it for `@divCeil` when the operands are floats and the scope's float mode is `.optimized`;
 [`airTag`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L14535)
 makes that choice.
-Integer operands keep `div_ceil` in either mode.
+Integer operands get `div_ceil` in either mode.
 
 A backend that enables Legalize's
 [`expand_div_ceil_optimized`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Air/Legalize.zig#L190)

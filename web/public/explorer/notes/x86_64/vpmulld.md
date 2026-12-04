@@ -28,7 +28,7 @@ xmm1          -15         42 1410065408          0
 ```
 
 Doubleword 0 is 65536 x 65536 = 2 to the power 32, whose low 32 bits are zero; doubleword 1 is
-10000000000, which keeps only 1410065408.
+10000000000, whose low 32 bits are 1410065408.
 
 ## Related
 

@@ -23,7 +23,7 @@ ecx                   0x000000   1   0   1   0   1   0   1   0
 andn eax, ebx, ecx    0x000000   1   0   1   0   0   0   0   0
 ```
 
-The inverted `ebx` keeps bits 4 to 31 of `ecx` and clears bits 0 to 3, so `eax` is 0xa0.
+The inverted `ebx` lets bits 4 to 31 of `ecx` through and clears bits 0 to 3, so `eax` is 0xa0.
 
 ## Related
 

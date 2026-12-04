@@ -31,7 +31,7 @@ xmm3        2      3  32767     -1   1000    255    300    300
 xmm1        0      6      1      1  16960   -511 -24464  24464
 ```
 
-Word 0 is 300 x 300 = 90000, which is 65536 + 24464: the low 16 bits keep 24464 and the 1 above
+Word 0 is 300 x 300 = 90000, which is 65536 + 24464: the low 16 bits are 24464 and the 1 above
 them goes to [`vpmulhw`](vpmulhw.md). Word 7 is -65536, whose low 16 bits are all zero.
 
 ## Related

@@ -11,7 +11,7 @@
 
 The entry title gives Addition With Overflow Flag; the SDM doesn't spell out the X. Its flags
 section says it updates OF and leaves CF, SF, ZF, AF and PF unmodified, which lets a chain of ADOX
-run beside a chain of [`adcx`](adcx.md), which carries through CF. Here OF holds an unsigned carry.
+run beside a chain of [`adcx`](adcx.md), which carries through CF. Here OF is an unsigned carry.
 
 Starting from CF=1 and OF=0, with `ebx = 0` and `edx = 1`, one ADCX and one ADOX each carry through
 their own flag:

@@ -17,8 +17,8 @@
 
 The `r/m8` rows carry that note in the SDM.
 
-Sign extension fills the new high bits with copies of the sign bit, so a signed value keeps its
-value when it widens, the way an `i8` coerces to an `i32`:
+Sign extension fills the new high bits with copies of the sign bit, so a signed value stays the
+same when it widens, the way an `i8` coerces to an `i32`:
 
 ```zig
 @as(u32, @bitCast(@as(i32, @as(i8, -2)))) == 0xffff_fffe

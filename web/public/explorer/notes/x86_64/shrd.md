@@ -24,7 +24,7 @@ shrd ax, bx, 4       a   b   c   d       d   1   2   3
 ```
 
 `ax` shifts right four bits and the low four bits of `bx` fill the space at the top: `ax` is 0xd123
-and `bx` keeps its value. CF holds the last bit shifted out of `ax`, bit 3, which is 0.
+and `bx` is unchanged. CF gets the last bit shifted out of `ax`, bit 3, which is 0.
 
 ## Related
 

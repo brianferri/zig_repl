@@ -8,7 +8,7 @@ The langref calls [`@popCount`](https://codeberg.org/brianferri/zig/src/commit/b
 "population count", and [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L1302)
 analyzes the ZIR instruction `pop_count` it produces into this one.
 
-The result type is the smallest unsigned integer that holds the operand's bit count, so a `u8`
+The result type is the smallest unsigned integer that fits the operand's bit count, so a `u8`
 gives a `u4`. For `0b1011_0110` as a `u8`, counting the 1 bits from bit 0 up:
 
 ```

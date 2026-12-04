@@ -31,7 +31,7 @@ mov eax, [rdi]        0x11  0x22  0x33  0x44
 movbe eax, [rdi]      0x44  0x33  0x22  0x11
 ```
 
-MOV keeps the bytes in their order, so `eax` is 0x11223344; MOVBE swaps them, so `eax` is
+MOV leaves the bytes in their order, so `eax` is 0x11223344; MOVBE swaps them, so `eax` is
 0x44332211, the example's byte swap.
 
 ## Related

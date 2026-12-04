@@ -21,8 +21,8 @@ eax                                       16777217
 xmm1          4.5         -3       0.25   16777216
 ```
 
-Only lane 0 changes, and lanes 1 to 3 keep what xmm1 held. 16777217 needs 25 significant bits, one
-more than a float holds, so it rounds to the even neighbor.
+Only lane 0 changes, and lanes 1 to 3 of xmm1 are unchanged. 16777217 needs 25 significant bits,
+one more than a float has, so it rounds to the even neighbor.
 
 ## Related
 

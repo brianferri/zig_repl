@@ -11,7 +11,7 @@
 [Volume 1](https://cdrdv2-public.intel.com/929351/253665-093-sdm-vol-1.pdf), Section 5.2.2, lists it
 as "Extract exponent and significand"; the SDM doesn't spell out the leading F.
 
-After it runs, ST(0) holds the significand with a true exponent of zero and ST(1) holds the
+After it runs, ST(0) contains the significand with a true exponent of zero and ST(1) contains the
 original true (unbiased) exponent, both as floating-point values.
 
 For `fxtract` with ST(0) = 12.0, which is 1.5 x 2^3:

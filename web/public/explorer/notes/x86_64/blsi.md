@@ -22,8 +22,8 @@ ebx = 0x68            0x000000   0   1   1   0   1   0   0   0
 blsi eax, ebx         0x000000   0   0   0   0   1   0   0   0
 ```
 
-Negating flips every bit above the lowest set bit, bit 3, so the AND keeps that bit alone: `eax` is
-0x08.
+Negating flips every bit above the lowest set bit, bit 3, so the AND leaves only that bit set: `eax`
+is 0x08.
 
 ## Related
 

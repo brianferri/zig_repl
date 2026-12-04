@@ -21,7 +21,7 @@ R6             8.0  ST(0)            8.0  ST(7)
 TOP              6                     7
 ```
 
-R6 still holds 8.0, tagged valid, and is now ST(7); a pop would also have marked it empty.
+R6 still contains 8.0, tagged valid, and is now ST(7); a pop would also have marked it empty.
 
 ## Related
 

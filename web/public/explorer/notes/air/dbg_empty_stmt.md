@@ -6,7 +6,7 @@ From [`Air.zig`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00b
 The name is [`dbg_stmt`](dbg_stmt.md) with `empty` for a statement that doesn't produce any
 code.
 [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L5813)
-copies the ZIR instruction of the same name into it, in runtime code of a module that keeps debug
+copies the ZIR instruction of the same name into it, in runtime code of a module built with debug
 information.
 
 AstGen emits it at the end of the body of a

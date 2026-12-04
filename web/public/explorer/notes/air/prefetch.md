@@ -9,7 +9,7 @@ turns into this one; LLVM's
 [`llvm.prefetch`](https://releases.llvm.org/23.1.0/docs/LangRef.html#int-prefetch) intrinsic is the
 same idea.
 
-The data holds the pointer and the `PrefetchOptions`: read or write, the locality, and the cache.
+The data contains the pointer and the `PrefetchOptions`: read or write, the locality, and the cache.
 The langref: "This function has no effect on the behavior of the program, only on the performance
 characteristics", and the pointer is never dereferenced, so it may point to invalid memory.
 

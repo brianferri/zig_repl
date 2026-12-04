@@ -19,7 +19,7 @@ A.2.4.4, page A-5). The entry title gives the rest except the `P`, which its tit
 sibling entry "PSRLW/PSRLD/PSRLQ -- Shift Packed Data Right Logical" spells it "Packed".
 
 The count is in bytes, and the VEX.256 form shifts each 128-bit lane by it. For
-`vpsrldq ymm1, ymm2, 3`, byte 0 on the right, each byte of `ymm2` holding its own index in hex:
+`vpsrldq ymm1, ymm2, 3`, byte 0 on the right, each byte of `ymm2` set to its own index in hex:
 
 ```
 ymm2 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04 03 02 01 00
@@ -27,7 +27,7 @@ ymm2 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 
 ymm1 00 00 00 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13 00 00 00 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04 03
 ```
 
-Each lane moves 3 bytes down on its own: the bytes holding 10, 11 and 12 leave the high lane and
+Each lane moves 3 bytes down on its own: the bytes containing 10, 11 and 12 leave the high lane and
 are dropped, and the top 3 bytes of each lane fill with zeros. A count above 15 clears both lanes.
 
 ## Related

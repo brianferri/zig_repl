@@ -20,7 +20,7 @@ eax = 100                   0x00000064
 cdq            0x00000000   0x00000064
 ```
 
-Bit 31 of `eax` is 0, so every bit of `edx` is 0, and `edx:eax` holds 100 as a quadword dividend.
+Bit 31 of `eax` is 0, so every bit of `edx` is 0, and `edx:eax` is 100 as a quadword dividend.
 
 ## Related
 

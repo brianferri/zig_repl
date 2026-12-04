@@ -11,8 +11,8 @@
 [Volume 1](https://cdrdv2-public.intel.com/929351/253665-093-sdm-vol-1.pdf), Section 5.2.4, lists it
 as "Partial tangent"; the SDM doesn't spell out the leading F.
 
-The pushed 1.0 keeps compatibility with the 8087 and Intel287; the SDM points out that an FDIVR
-after it computes the cotangent.
+The pushed 1.0 is there for compatibility with the 8087 and Intel287; the SDM points out that an
+FDIVR after it computes the cotangent.
 
 For `fptan` with ST(0) = 0.5, the physical registers on the left with R7 on top, values rounded here
 to six decimal places:

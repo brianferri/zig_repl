@@ -31,7 +31,7 @@
 
 The 8-bit register forms carry that note in the SDM.
 
-The destination holds only the low bits, so the sum wraps around the way `+%` does, and CF is set
+The destination gets only the low bits, so the sum wraps around the way `+%` does, and CF is set
 when it carries out of them:
 
 ```zig

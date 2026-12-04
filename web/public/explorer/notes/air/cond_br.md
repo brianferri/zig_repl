@@ -11,8 +11,8 @@ The doc comment spells the name out, the name LLVM gives the two-way form of its
 analyzes the ZIR instruction `condbr` into this one; AstGen emits `condbr` for `if`, `while`,
 `for`, `orelse` and `catch`.
 
-The operand is a `bool`. The payload holds the then body, the else body and a branch hint for each,
-which [`@branchHint`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L4609)
+The operand is a `bool`. The payload contains the then body, the else body and a branch hint for
+each, which [`@branchHint`](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/doc/langref.html.in#L4609)
 sets. Sema emits `cond_br` only when the condition is runtime-known.
 
 For `return f(x) catch 0;`, `f` returning `!u8`, as the explorer lowers it, with the debug-info

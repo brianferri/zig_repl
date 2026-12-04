@@ -31,7 +31,7 @@ imm8 1011b zero         -0     2     1    -1
 ```
 
 The `zero` row is the example's result. Only `nearest` sends the halfway values 1.5 and 2.5 to
-the same even integer, and a negative value that rounds to zero keeps its sign.
+the same even integer, and a negative value that rounds to zero preserves its sign.
 
 ## Related
 

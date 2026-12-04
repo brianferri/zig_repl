@@ -39,11 +39,11 @@ flag             CF   ZF   SF   OF   PF
 after test        0    1    0    0    1
 ```
 
-Bits 1 and 0 of `al` are both clear, so the AND is 0 and ZF=1; `al` keeps its value, and a `je`
+Bits 1 and 0 of `al` are both clear, so the AND is 0 and ZF=1; `al` is unchanged, and a `je`
 after it jumps.
 
 ## Related
 
-- [`and`](and.md) -- the same AND, keeping the result.
+- [`and`](and.md) -- the same AND, storing the result.
 - [`cmp`](cmp.md) -- compares with a subtraction.
 - [`ptest`](ptest.md) -- the logical compare of vector registers.

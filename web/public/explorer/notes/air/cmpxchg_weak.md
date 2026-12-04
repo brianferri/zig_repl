@@ -7,7 +7,7 @@ The comment gives only the data layout. The name is the builtin's, [`@cmpxchgWea
 which the langref describes as "a weak atomic compare-and-exchange operation"; [Sema](https://codeberg.org/brianferri/zig/src/commit/b5ffcbd705c0b00bef69f771b5446e57870b8113/src/Sema.zig#L23200)
 turns it into this one when it can't complete it at compile time.
 
-The payload holds the pointer, the expected value, the new value, and the success and failure
+The payload contains the pointer, the expected value, the new value, and the success and failure
 orderings. When the pointed-to value equals the expected one, the new value is stored and the
 result is `null`; otherwise the result is the value found. Weak means the exchange may fail
 spuriously even when the values are equal, which the langref calls fine in a retry loop. At

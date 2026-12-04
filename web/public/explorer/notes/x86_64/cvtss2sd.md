@@ -18,8 +18,8 @@ xmm2             8           7           6      -0.375
 xmm1                      7.25                  -0.375
 ```
 
-Only float 0 of xmm2 is read. It widens into the low double, and the high double keeps what xmm1
-held.
+Only float 0 of xmm2 is read. It widens into the low double, and the high double of xmm1 is
+unchanged.
 
 ## Related
 

@@ -26,8 +26,8 @@ byte                      3   2   1   0
 @as(u8, @intCast(...))               c8
 ```
 
-The bytes the `u8` doesn't hold are all zero, so the value fits. The value itself stays the same;
-only its type changes:
+The bytes that don't fit in the `u8` are all zero, so the value fits. The value itself stays the
+same; only its type changes:
 
 ```zig
 @as(u8, @intCast(@as(u32, 200)))
@@ -36,5 +36,5 @@ only its type changes:
 ## Related
 
 - [`int_cast_safe`](int_cast_safe.md) -- the same, checking that the value fits.
-- [`trunc`](trunc.md) -- keeps the low bits of a value that doesn't fit.
+- [`trunc`](trunc.md) -- takes the low bits of a value that doesn't fit.
 - [`fpext`](fpext.md) -- the float widening coercion.
