@@ -2,9 +2,9 @@
 // the pages in its scope:
 //
 // - It adds `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` to every same-origin
-//   response, which makes the page cross-origin isolated. Isolation is what lets the page share
-//   memory with a program's worker (see `ConnectionQueue.js`), and a static host can't set those
-//   headers.
+//   response that lacks them, which makes the page cross-origin isolated. Isolation is what lets
+//   the page share memory with a program's worker (see `ConnectionQueue.js`), and a static host
+//   can't set those headers; a policy the server sends itself stays in place.
 // - It responds to requests under `./:<port>/` by forwarding them to the page whose program listens
 //   on that port, which serves them through its listening socket. It asks each open page in turn,
 //   and the first whose program listens on the port responds; a page whose compiler is still
@@ -85,7 +85,8 @@ scope.addEventListener("fetch", (event) => {
 const STATUSES_NULL_BODY = new Set([101, 103, 204, 205, 304]);
 
 /**
- * Fetches `request` and returns its response with the isolation headers added.
+ * Fetches `request` and returns its response with each isolation header the server didn't send
+ * added, so a policy the server sets itself, such as `credentialless` embedding, stays in place.
  * @param {Request} request
  * @returns {Promise<Response>}
  */
@@ -93,8 +94,12 @@ async function isolated(request) {
     const response = await fetch(request);
     if (response.status === 0) return response;
     const headers = new Headers(response.headers);
-    headers.set("Cross-Origin-Opener-Policy", "same-origin");
-    headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+    if (!headers.has("Cross-Origin-Opener-Policy")) {
+        headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    }
+    if (!headers.has("Cross-Origin-Embedder-Policy")) {
+        headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+    }
     const body = STATUSES_NULL_BODY.has(response.status) ? null : response.body;
     const { status, statusText } = response;
     return new Response(body, { status, statusText, headers });
