@@ -60,7 +60,7 @@ pub fn airSources(
             },
             .inst => |at| if (frames_untracked == 0) {
                 assert(frames_len > 0);
-                frames[frames_len - 1] = zirSource(zcu, file, at.baseline, at.inst);
+                frames[frames_len - 1] = try zirSource(zcu, file, at.baseline, at.inst);
             },
             .leave => if (frames_untracked > 0) {
                 frames_untracked -= 1;
@@ -81,7 +81,7 @@ pub fn airSources(
     const datas = air.instructions.items(.data);
     for (tags, datas, sources) |tag, data, *slot| {
         if (tag != .arg) continue;
-        slot.* = paramSource(zcu, file, func_index, data.arg.zir_param_index);
+        slot.* = try paramSource(zcu, file, func_index, data.arg.zir_param_index);
     }
     return sources;
 }
@@ -102,11 +102,16 @@ fn zirSource(
     file: ?Zcu.File.Index,
     baseline: Zcu.LazySrcLoc.Baseline,
     inst: std.zig.Zir.Inst.Index,
-) ?Source {
+) Allocator.Error!?Source {
     const file_index, const base = baseline.resolve(zcu) orelse return null;
     if (file) |only| if (file_index != only) return null;
     const source_file = zcu.fileByIndex(file_index);
-    const tree = source_file.getTree(zcu) catch return null;
+    // ? A file that can't be read leaves the instruction's position unknown, as std prints a frame
+    // whose source it can't read.
+    const tree = source_file.getTree(zcu) catch |err| switch (err) {
+        error.OutOfMemory => |oom| return oom,
+        else => return null,
+    };
     const zir = source_file.zir.?;
     const span = zir_source.span(zir, tree, base, inst) orelse return null;
     return .{
@@ -123,7 +128,7 @@ fn paramSource(
     file: ?Zcu.File.Index,
     func_index: InternPool.Index,
     param_index: u32,
-) ?Source {
+) Allocator.Error!?Source {
     const ip = &zcu.intern_pool;
     const func = zcu.funcInfo(func_index);
     const body = func.zirBodyInstUnordered(ip).resolveFull(ip) orelse return null;

@@ -94,11 +94,16 @@ fn resolveAddress(
         const file = zcu.fileByIndex(source.file);
         if (file.mod) |file_module| module_name = file_module.fully_qualified_name;
         file_path = try std.fmt.allocPrint(arena, "{f}", .{file.path.fmt(zcu.comp)});
+        // ? A file that can't be read leaves the location's line 0, as std prints a frame whose
+        // source it can't read.
         if (file.getSource(zcu)) |file_source| {
             const position = std.zig.findLineColumn(file_source, source.span.lo);
             line = @intCast(position.line + 1);
             column = @intCast(position.column + 1);
-        } else |_| {}
+        } else |err| switch (err) {
+            error.OutOfMemory => |oom| return oom,
+            else => {},
+        }
     }
 
     const described = try std.mem.concat(arena, u8, &.{ name, module_name, file_path });
