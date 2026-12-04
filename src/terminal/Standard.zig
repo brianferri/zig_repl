@@ -46,8 +46,9 @@ pub const Token = union(enum) {
     /// unchanged so protocols decide whether e.g. 0x03 is "Ctrl+C" or "ETX byte", or a decoded
     /// UTF-8 sequence, U+FFFD when it is malformed.
     ground: u21,
-    /// `ESC` then a printable byte; conventionally Alt+<char>, meaning unbound.
-    escape_alt: u8,
+    /// `ESC` then a printable character, which a terminal sends for Alt with that character: its
+    /// codepoint, decoded when it is a UTF-8 sequence.
+    escape_alt: u21,
     csi: Csi.Sequence,
     ss3: Ss3.Sequence,
     /// `ESC ] ... ST` payload, verbatim.

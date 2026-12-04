@@ -47,6 +47,16 @@ pub fn parse(input: []const u8) Result {
     if (input[1] >= 0x20 and input[1] <= 0x7E) {
         return .{ .token = .{ .escape_alt = input[1] }, .consumed = 2 };
     }
+    // ? ESC then a UTF-8 sequence is Alt with that character; a sequence cut short by the end of
+    // `input` waits for more, and a malformed one leaves ESC on its own.
+    if (input[1] >= 0x80) {
+        const character = parseUtf8(input[1..]);
+        const codepoint = (character.token orelse return .{ .token = null, .consumed = 0 }).ground;
+        if (codepoint == std.unicode.replacement_character and character.consumed == 1) {
+            return .{ .token = .bare_escape, .consumed = 1 };
+        }
+        return .{ .token = .{ .escape_alt = codepoint }, .consumed = 1 + character.consumed };
+    }
     // Malformed: swallow so the editor still makes progress.
     return .{ .token = .bare_escape, .consumed = 1 };
 }
@@ -125,7 +135,21 @@ test "parse: bare ESC alone" {
 test "parse: escape_alt encoding ESC a" {
     const r = parse("\x1ba");
     try std.testing.expect(r.token.? == .escape_alt);
-    try std.testing.expectEqual(@as(u8, 'a'), r.token.?.escape_alt);
+    try std.testing.expectEqual(@as(u21, 'a'), r.token.?.escape_alt);
+}
+
+test "parse: ESC then a UTF-8 sequence is Alt with its character" {
+    const whole = parse("\x1b\xc3\xa9x");
+    try std.testing.expectEqual(@as(u21, 0xe9), whole.token.?.escape_alt);
+    try std.testing.expectEqual(@as(u32, 3), whole.consumed);
+
+    const cut = parse("\x1b\xc3");
+    try std.testing.expect(cut.token == null);
+    try std.testing.expectEqual(@as(u32, 0), cut.consumed);
+
+    const malformed = parse("\x1b\xffx");
+    try std.testing.expect(malformed.token.? == .bare_escape);
+    try std.testing.expectEqual(@as(u32, 1), malformed.consumed);
 }
 
 test "parse: CSI A (legacy arrow up)" {
