@@ -1,0 +1,45 @@
+services:
+  windows:
+    container_name: zig_repl-windows
+    image: dockurr/windows
+    environment:
+      VERSION: ${WINDOWS_VERSION:-11l}
+      RAM_SIZE: ${WINDOWS_RAM_SIZE:-4G}
+      CPU_CORES: ${WINDOWS_CPU_CORES:-4}
+      DISK_SIZE: ${WINDOWS_DISK_SIZE:-64G}
+      USERNAME: ${WINDOWS_USERNAME:-zig}
+      PASSWORD: ${WINDOWS_PASSWORD:-zig}
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    restart: "unless-stopped"
+    stop_grace_period: 2m
+    ports:
+      - "${WINDOWS_WEB_PORT:-8006}:8006"
+      - "${WINDOWS_RDP_PORT:-3389}:3389/tcp"
+      - "${WINDOWS_RDP_PORT:-3389}:3389/udp"
+      - "${WINDOWS_SSH_PORT:-2222}:22"
+    volumes:
+      - storage:/storage
+      - ${WINDOWS_SHARED_PATH:-../../../zig-out/bin/}:/shared
+      - ./oem:/oem
+    stdin_open: true
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    working_dir: /src
+    healthcheck:
+      #! The first boot downloads and installs Windows before sshd runs, which `start_period` covers.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/$$(cat /run/shm/qemu.ip)/22'"]
+      interval: 5s
+      timeout: 20s
+      retries: 3
+      start_period: 1h
+
+networks:
+  default:
+    driver: bridge
+
+volumes:
+  storage:
